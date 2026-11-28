@@ -409,20 +409,23 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.65";
+const VERSIONE = "1.66";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
   try {
-    const r = await fetch(`versione.json?t=${Date.now()}`, { cache: "no-store" });
+    const r = await fetch(`${NATIVO.app ? NATIVO.sito : ""}versione.json?t=${Date.now()}`, { cache: "no-store" });
     const v = r.ok && (await r.json()).v;
-    if (!v || v === VERSIONE) return;
+    if (!v || v === VERSIONE || NATIVO.app && !piuNuova(v, VERSIONE)) return;
     nuovaVersione = v;
-    if (!A.sec && !daSalvare.size && sessionStorage.getItem("mmt-agg") !== v) return aggiorna();
+    if (!NATIVO.app && !A.sec && !daSalvare.size && sessionStorage.getItem("mmt-agg") !== v) return aggiorna();
     document.querySelectorAll(".ver").forEach(mostraVersione);
   } catch { /* senza rete: riprovo la prossima volta */ }
 }
+// nell'app Android i file stanno nell'APK: la versione nuova è un APK da scaricare (Android chiede di installarlo sopra)
+const piuNuova = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); return x[0] !== y[0] ? x[0] > y[0] : (x[1] || 0) > (y[1] || 0); };
 function aggiorna() {
+  if (NATIVO.app) { toast("Scarico la versione " + nuovaVersione + ": poi tocca «Installa»"); location.href = NATIVO.apk; return; }
   if (sessionStorage.getItem("mmt-agg") === nuovaVersione) return;   // già provato: niente giri infiniti se la cache è indietro
   sessionStorage.setItem("mmt-agg", nuovaVersione);
   location.reload();
@@ -526,13 +529,29 @@ function sblocca() {
     if (await ask("Senza PIN la chiave non si recupera: cancello l'abbinamento e lo rifai dal Mac (Impostazioni → Telefono, ovunque).", "Cancella", true)) { Cassa.cancella(); Busta.svuota(); avvio(); }
   };
 }
+// Il QR apre la pagina in Chrome. Su Android si può continuare qui oppure passare la chiave all'app MyMind: il link
+// mymind://abbina resta sul telefono (Chrome lo consegna all'app); se l'app non c'è, Chrome apre la pagina per scaricarla.
+function sceltaApp(segreto) {
+  const q = new URLSearchParams({ mm: segreto.canale + "." + segreto.chiave, n: segreto.nome });
+  for (const k of ["h", "u", "p"]) if (segreto.broker?.[k]) q.set(k, segreto.broker[k]);
+  const rilascio = "https://github.com/giannipietroterzo-code/mymind-tascabile/releases/latest";
+  const intento = `intent://abbina?${q}#Intent;scheme=mymind;package=${NATIVO.pacchetto};S.browser_fallback_url=${encodeURIComponent(rilascio)};end`;
+  $("app").innerHTML = `<div class="lock intro">
+    <div class="lock-top"><div class="logo-big">${LOGO}</div><h1>Abbino «${esc(segreto.nome)}»</h1><p>Dove vuoi usare MyMind su questo telefono?</p></div>
+    <div class="scelta-app">
+      <a class="btn main" id="vaiApp" href="${esc(intento)}">${svg("phone")}Apri nell'app MyMind</a>
+      <small>L'app ascolta sul telefono, senza rete, e capisce meglio. Se non l'hai, si apre la pagina per scaricarla: installala e inquadra di nuovo il QR.</small>
+      <button class="btn" id="restaQui">Continua qui nel browser</button>
+    </div></div>`;
+  $("restaQui").onclick = () => creaPin(segreto);
+}
 function nessunAbbinamento() {
   $("app").innerHTML = `<div class="lock intro">
     <div class="lock-top"><div class="logo-big">${LOGO}</div><h1>MyMind tascabile</h1><p>Il tuo secondo cervello, dal telefono, ovunque sei. Cifrato dal telefono al Mac: chi sta in mezzo vede solo byte a caso.</p></div>
     <ol class="how"><li><span>1</span><div><b>Sul Mac</b> apri MyMind → Impostazioni → <b>Telefono, ovunque</b> → Abbina un telefono.</div></li>
-      <li><span>2</span><div><b>Inquadra il QR</b> con la fotocamera di questo telefono.</div></li>
-      <li><span>3</span><div><b>Scegli un PIN</b> e installa l'app dal menu del browser («Aggiungi a schermata Home»).</div></li></ol>
-    <form class="codice-box" id="codForm"><b>${svg("laptop")}Sei su un PC? Entra con un codice</b>
+      <li><span>2</span><div><b>Inquadra il QR</b> con la fotocamera di questo telefono${NATIVO.app ? ": si apre il browser, tocca <b>Apri nell'app MyMind</b>" : ""}.</div></li>
+      <li><span>3</span><div><b>Scegli un PIN</b>${NATIVO.app ? ": chiude la chiave dentro l'app." : " e installa l'app dal menu del browser («Aggiungi a schermata Home»)."}</div></li></ol>
+    <form class="codice-box" id="codForm"${NATIVO.app ? " hidden" : ""}><b>${svg("laptop")}Sei su un PC? Entra con un codice</b>
       <small>Fallo dal telefono già abbinato (menu → <b>Collega un PC</b>) o dal Mac. Vale 10 minuti, una volta sola.</small>
       <div><input id="codIn" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="14" inputmode="text"><button class="main" id="codVai">Entra</button></div>
       <p id="codMsg"></p></form></div>`;
@@ -607,7 +626,7 @@ function dipingiStato() {
   el.className = "stato " + cls; el.innerHTML = `<i></i><span>${txt}</span>`; el.title = txt;
 }
 function blocca() {
-  if (nuovaVersione && !daSalvare.size) return aggiorna();   // è il momento giusto per la versione nuova, ma non con una chat da salvare
+  if (nuovaVersione && !daSalvare.size && !NATIVO.app) return aggiorna();   // è il momento giusto per la versione nuova, ma non con una chat da salvare
   Tunnel.ferma(); A.sec = null; A.chat = null; A.wid = null; minoVia();
   $("sheet").className = ""; $("sheet-bg").className = ""; $("sheet").innerHTML = "";   // niente fogli aperti sopra la schermata di blocco
   blobs.forEach((u) => URL.revokeObjectURL(u)); blobs.clear();
@@ -2176,7 +2195,7 @@ const MV_VOCI = [
   { id: "sara", nome: "Sara", come: "timbro naturale, cadenza un po' straniera", prova: "Ecco, questa è la voce di Sara. Dimmi tu se ti torna." },
   { id: "paola", nome: "Paola", come: "cadenza italiana, timbro più meccanico", prova: "Ecco, questa è la voce di Paola. Dimmi tu se ti torna." },
 ];
-const MV = { vel: +localStorage.getItem("mino.velocita") || 1.15, giro: 0, stato: "spento", energia: 0, liscia: 0, rot: 0, onde: [], frasi: [], suona: false, finito: true, audio: null, sr: null, kokoro: null, orecchio: null, modo: localStorage.getItem("mino.orecchio") || "casa", mic: null, voce: localStorage.getItem("mino.voce") || "nicola", breve: "" };
+const MV = { vel: +localStorage.getItem("mino.velocita") || 1.15, giro: 0, stato: "spento", energia: 0, liscia: 0, rot: 0, onde: [], frasi: [], suona: false, finito: true, audio: null, sr: null, kokoro: null, orecchio: null, modo: localStorage.getItem("mino.orecchio") || (NATIVO.app ? "chrome" : "casa"), mic: null, voce: localStorage.getItem("mino.voce") || "nicola", breve: "" };
 const MV_SILENZIO = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 const mvAperto = () => !!document.getElementById("minoParla")?.classList.contains("open");
 const mvEl = (id) => document.getElementById(id);
@@ -2224,7 +2243,8 @@ function minoVoceApri(ascolta, testo) {                  // ascolta: parte già 
     nomeVoce();
     el.querySelector("#mvOrecchio").onclick = () => {
       MV.modo = MV.modo === "chrome" ? "casa" : "chrome"; localStorage.setItem("mino.orecchio", MV.modo); mvOrecchio();
-      toast(MV.modo === "chrome" ? "Chrome: le parole compaiono mentre parli, ma il microfono può riaprirsi a ogni pausa" : "Il Mac: il microfono si apre una volta sola per frase, le parole arrivano alla fine");
+      toast(NATIVO.app ? (MV.modo === "chrome" ? "Il telefono: le parole compaiono mentre parli, e non escono dal telefono" : "Il Mac: il microfono si apre una volta sola per frase, le parole arrivano alla fine")
+        : MV.modo === "chrome" ? "Chrome: le parole compaiono mentre parli, ma il microfono può riaprirsi a ogni pausa" : "Il Mac: il microfono si apre una volta sola per frase, le parole arrivano alla fine");
     };
     const inp = el.querySelector("#mvIn"), manda = () => { const t = inp.value.trim(); if (!t) return; inp.value = ""; inp.style.height = ""; inp.blur(); mvManda(t, false); };
     el.querySelector("#mvForm").onsubmit = (e) => { e.preventDefault(); manda(); };
@@ -2306,7 +2326,8 @@ function mvOrecchio() {                                   // chi capisce le paro
   const b = mvEl("mvOrecchio"); if (!b) return;
   const chrome = !!(window.SpeechRecognition || window.webkitSpeechRecognition), casa = mvPuoCasa();
   b.hidden = !(chrome && casa);
-  b.innerHTML = MV.modo === "chrome" ? "Le parole le capisce Google (Chrome) · <u>usa il Mac</u>" : "Le parole le capisce il Mac, in casa · <u>usa Chrome</u>";
+  b.innerHTML = NATIVO.app ? (MV.modo === "chrome" ? "Le parole le capisce il telefono, senza rete · <u>usa il Mac</u>" : "Le parole le capisce il Mac, in casa · <u>usa il telefono</u>")
+    : MV.modo === "chrome" ? "Le parole le capisce Google (Chrome) · <u>usa il Mac</u>" : "Le parole le capisce il Mac, in casa · <u>usa Chrome</u>";
 }
 async function mvAscolta(daSolo) {
   mvFerma(); const g = MV.giro;
@@ -2314,7 +2335,9 @@ async function mvAscolta(daSolo) {
   mvEl("minoParla")?.setAttribute("data-pronto", "0");
   if (MV.orecchio == null && MV.capacita) await Promise.race([MV.capacita, new Promise((r) => setTimeout(r, 1500))]);
   if (g !== MV.giro) return;
-  if (MV.modo !== "chrome" && mvPuoCasa()) return mvAscoltaCasa(daSolo, g);
+  if (NATIVO.app && NATIVO.orecchio == null) await Promise.race([NATIVO.pronto, new Promise((r) => setTimeout(r, 1500))]);
+  if (g !== MV.giro) return;
+  if ((MV.modo !== "chrome" || !(window.SpeechRecognition || window.webkitSpeechRecognition)) && mvPuoCasa()) return mvAscoltaCasa(daSolo, g);
   mvAscoltaChrome(daSolo);
 }
 async function mvAscoltaCasa(daSolo, g) {
@@ -2734,13 +2757,14 @@ addEventListener("popstate", (e) => {
 });
 function avvio() {
   const nuovo = leggiAbbinamento();
-  if (nuovo) return creaPin(nuovo);
+  if (nuovo) return /Android/.test(navigator.userAgent) && !NATIVO.app ? sceltaApp(nuovo) : creaPin(nuovo);
   // scorciatoia «Annota» dall'icona dell'app: si apre già sul foglio, senza PIN
   const vuoleAnnotare = new URLSearchParams(location.search).has("annota");
   if (vuoleAnnotare) history.replaceState(null, "", location.pathname);
   if (Cassa.c()) { sblocca(); if (vuoleAnnotare && Busta.pronta()) annotaSheet(); return; }
   nessunAbbinamento();
 }
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && location.protocol === "https:" && !NATIVO.app) navigator.serviceWorker.register("sw.js").catch(() => {});
 avvio();
 controllaVersione();
+addEventListener("mmt-condiviso", () => { if (A.sec && A.macOk) condivisoInArrivo().then((c) => { if (c) annotaSheet(c); }); });

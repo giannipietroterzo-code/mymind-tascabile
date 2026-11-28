@@ -854,3 +854,8 @@ body.mino-aperto #minoBtn, body:has(.lock) #minoBtn { display: none; }
 /* il microfono si sta aprendo: il nucleo aspetta, ancora spento, finché non si può parlare davvero */
 #minoParla[data-pronto="0"] #mvEtichetta { color: var(--muted); }
 #minoParla[data-pronto="0"] #mvNucleo canvas { opacity: .45; transition: opacity .25s; }
+/* dal QR, su Android: continuare nel browser o passare all'app */
+.scelta-app { width: 100%; max-width: 360px; margin: 30px auto 0; display: grid; gap: 12px; text-align: center; }
+.scelta-app .btn { width: 100%; text-decoration: none; }
+.scelta-app small { color: var(--muted); font-size: 13px; line-height: 1.45; padding: 0 6px 6px; }
+.codice-box[hidden] { display: none; }

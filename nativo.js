@@ -1,0 +1,102 @@
+// MyMind tascabile dentro l'app Android (Capacitor, cartella android-app/ di MyMind). Nel browser non fa niente.
+// Va caricato PRIMA di app.js: sostituisce il riconoscimento vocale del browser col riconoscitore che lavora SUL
+// TELEFONO, senza rete (plugin AscoltoTelefono), e aggiunge quello che una pagina web da sola non ha:
+// - l'abbinamento dal QR: la pagina aperta in Chrome passa la chiave all'app con mymind://abbina?mm=…
+// - «Condividi → MyMind» (plugin Condivisi): testo e foto finiscono dove li mette il service worker sul web
+// - gli aggiornamenti: un APK nuovo su GitHub Releases a ogni versione pubblicata.
+"use strict";
+const NATIVO = (() => {
+  const C = window.Capacitor, app = !!C?.isNativePlatform?.();
+  const P = (n) => (app ? C.Plugins?.[n] || C.registerPlugin?.(n) : null);
+  const SITO = "https://giannipietroterzo-code.github.io/mymind-tascabile/";
+  const N = {
+    app, Telefono: P("AscoltoTelefono"), Condivisi: P("Condivisi"), App: P("App"),
+    sito: SITO,
+    apk: "https://github.com/giannipietroterzo-code/mymind-tascabile/releases/latest/download/MyMind.apk",
+    pacchetto: "casa.mymind.tascabile",
+    orecchio: null,            // null = ancora da capire · true = il telefono ascolta da sé · false = no (manca il pacchetto, Android vecchio)
+  };
+  if (!app) return N;
+  document.documentElement.classList.add("nativo");
+
+  // —— ascolto: SpeechRecognition sopra il riconoscitore on-device di Android ——
+  // Una sessione = una frase: Android si ferma da solo alla pausa. Le parole arrivano man mano (partialResults);
+  // alla chiusura l'ultima versione diventa definitiva. Mino riapre lui se ti eri fermato a metà.
+  const T = N.Telefono;
+  class AscoltoTelefono {
+    constructor() { this.lang = "it-IT"; this.interimResults = true; this.continuous = false; this.maxAlternatives = 1; this._subs = []; this._testo = ""; this._fatto = false; this._sentito = false; }
+    async start() {
+      try {
+        const p = await T.checkPermissions().catch(() => ({ microfono: "prompt" }));
+        if (p.microfono !== "granted" && (await T.requestPermissions()).microfono !== "granted") return this._errore("not-allowed");
+        if (this._fatto) return;
+        this._subs.push(await T.addListener("partialResults", (d) => {
+          const t = (d.matches?.[0] || "").trim();
+          if (!t || this._fatto) return;
+          if (!this._sentito) { this._sentito = true; this.onspeechstart?.({}); }
+          this._testo = t; this._manda(false);
+        }));
+        this._subs.push(await T.addListener("listeningState", (d) => {
+          if (d.status === "started") this.onaudiostart?.({});
+          else if (d.status === "stopped") setTimeout(() => this._fine(), 250);      // l'ultimo pezzo arriva un attimo dopo
+        }));
+        T.start({ language: this.lang })
+          .then((r) => { if (r?.matches?.[0]) { this._testo = r.matches[0]; } this._fine(); })
+          .catch((e) => {
+            const m = String(e?.message || e);
+            if (/match|timeout|busy|client/i.test(m)) this._fine();                    // silenzio o niente di capito: fine normale
+            else this._errore(/permission/i.test(m) ? "not-allowed" : /lingua/i.test(m) ? "language-not-supported" : "audio-capture");
+          });
+      } catch { this._errore("audio-capture"); }
+    }
+    _manda(finale) { const r = [{ transcript: this._testo, confidence: 1 }]; r.isFinal = finale; this.onresult?.({ results: [r], resultIndex: 0 }); }
+    _pulisci() { this._subs.forEach((s) => s.remove?.()); this._subs = []; }
+    _fine() { if (this._fatto) return; this._fatto = true; if (this._testo) this._manda(true); this._pulisci(); T.stop().catch(() => {}); this.onend?.({}); }
+    _errore(codice) { if (this._fatto) return; this.onerror?.({ error: codice }); this._fine(); }
+    stop() { T.stop().catch(() => {}); setTimeout(() => this._fine(), 700); }
+    abort() { this._testo = ""; this._fine(); }
+  }
+  // l'ascolto del telefono si usa solo se c'è davvero (Android 12+, pacchetto italiano): mai quello in rete di Google
+  delete window.SpeechRecognition; delete window.webkitSpeechRecognition;
+  N.pronto = (async () => {
+    if (!T) return (N.orecchio = false);
+    const s = await T.stato({ language: "it-IT" }).catch(() => null);
+    N.stato = s;
+    const it = (xs) => (xs || []).some((l) => String(l).toLowerCase().startsWith("it"));
+    N.orecchio = !!(s?.disponibile && (!s.installate || it(s.installate)));
+    if (N.orecchio) window.SpeechRecognition = window.webkitSpeechRecognition = AscoltoTelefono;
+    return N.orecchio;
+  })();
+  N.scaricaItaliano = () => T.scarica({ language: "it-IT" });
+
+  // —— abbinamento: mymind://abbina?mm=…&n=… → la stessa pagina con #mm=… (la legge app.js) ——
+  const link = (url) => {
+    const m = /^mymind:\/\/abbina\/?\?(.+)$/.exec(url || "");
+    if (!m || sessionStorage.getItem("mmt-link") === url) return;
+    sessionStorage.setItem("mmt-link", url);
+    history.replaceState(null, "", location.pathname + "#" + m[1]);
+    location.reload();
+  };
+  N.App?.getLaunchUrl?.().then((r) => link(r?.url)).catch(() => {});
+  N.App?.addListener?.("appUrlOpen", (e) => link(e?.url));
+
+  // —— condivisi: dal plugin alla cache «mmt-condiviso», come fa il service worker sul web ——
+  const prendi = async () => {
+    const r = await N.Condivisi?.prendi().catch(() => null);
+    if (!r || (!r.testo && !r.foto?.length)) return;
+    try {
+      const c = await caches.open("mmt-condiviso");
+      await c.put("testo", new Response(r.testo || ""));
+      let n = 0;
+      for (const f of r.foto || []) {
+        const b = await fetch(C.convertFileSrc(f.percorso)).then((x) => x.blob()).catch(() => null);
+        if (b?.size) await c.put("foto-" + n++, new Response(b, { headers: { "Content-Type": f.tipo || b.type || "image/jpeg" } }));
+      }
+    } catch {}
+    N.Condivisi.pulisci().catch(() => {});
+    dispatchEvent(new Event("mmt-condiviso"));
+  };
+  prendi();
+  N.Condivisi?.addListener?.("arrivato", prendi);
+  return N;
+})();
