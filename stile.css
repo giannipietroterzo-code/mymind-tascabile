@@ -806,7 +806,7 @@ body.mino-aperto #minoBtn, body:has(.lock) #minoBtn { display: none; }
 #mvScena { flex: 1; min-height: 0; width: 100%; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 4px 22px 10px; }
 #mvScena > :first-child { margin-top: auto; } #mvScena > :last-child { margin-bottom: auto; }
 #mvNucleo { width: min(64vw, 36vh, 300px); }
-#mvLui { min-height: 2.4em; } #mvLui p { margin: 0 0 8px; } #mvLui p:last-child { margin-bottom: 0; } #mvLui ul, #mvLui ol { text-align: left; margin: 0 0 8px; padding-left: 22px; }
+#mvLui { min-height: 2.4em; } #mvLui p { margin: 0 0 .75em; } #mvLui p:last-child { margin-bottom: 0; } #mvLui ul, #mvLui ol { text-align: left; margin: 0 0 8px; padding-left: 22px; }
 #mvLui.lungo { font-size: 16px; font-weight: 400; letter-spacing: 0; line-height: 1.5; text-align: left; }
 #mvNota { margin: 0; padding: 4px 16px 8px; flex: none; }
 #mvForm { flex: none; align-self: stretch; display: flex; align-items: flex-end; gap: 6px; margin: 0 12px calc(12px + env(safe-area-inset-bottom)); padding: 6px; border: 1px solid var(--line); border-radius: 22px; background: var(--panel); max-width: 620px; width: calc(100% - 24px); }

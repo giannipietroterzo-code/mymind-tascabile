@@ -409,7 +409,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.64";
+const VERSIONE = "1.65";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -1976,7 +1976,7 @@ const MINO_CASA = {
   voceChiudi: () => { if (history.state?.voce) history.back(); else minoVoceChiudi(); },
   aConversazione: () => { minoVoceChiudi(); if (history.state?.voce) history.replaceState({ mino: 1 }, ""); minoApri(); },   // dal nucleo alla conversazione scritta, senza un passo in più
   audio: async (testo, velocita) => {                   // l'audio della frase arriva dal Mac attraverso il ponte, a pezzi
-    const w = await Tunnel.chiama("POST", "mino/voce", { corpo: { testo, velocita, voce: MV.voce }, attesa: 90e3 });
+    const w = await Tunnel.chiama("POST", "mino/voce", { corpo: { testo, velocita, voce: MV.voce, formato: MV_FORMATO }, attesa: 90e3 });
     return w.st >= 400 || w.errore || /json|text/.test(w.ct || "") ? null : new Blob(w.parti.map((x) => unb64(x)), { type: w.ct || "audio/ogg" });
   },
   ascolta: async (audio, q) => Tunnel.json("POST", "mino/ascolta?" + new URLSearchParams(q), new Uint8Array(await audio.arrayBuffer()), { ct: "application/octet-stream", attesa: 60e3 }),      // l'audio di una frase, cifrato, fino al Mac → le parole
@@ -2295,6 +2295,8 @@ function mvTocco() {
 // a deciderlo è il volume della tua voce (tanto silenzio dopo l'ultima parola), non il telefono. Appena fai una pausa la
 // frase parte già verso il Mac, così quando il silenzio è «vero» le parole sono quasi sempre pronte; se riprendi a parlare
 // quella versione si butta. Se sul Mac la trascrizione non c'è (o non risponde) si torna al riconoscimento di Chrome.
+// la voce arriva in Ogg/Opus (leggera); il motore di Safari (l'app del Mac) non lo suona: allora WAV
+const MV_FORMATO = (() => { try { return new Audio().canPlayType('audio/ogg; codecs="opus"') ? "" : "wav"; } catch { return ""; } })();
 const MV_FINE_FRASE = 2200;                               // silenzio che vuol dire «ho finito»
 const MV_ATTESA = 9000;                                   // quanto aspetta che cominci a parlare (meno, se il microfono si è riaperto da solo)
 const MV_ANTICIPO = 900;                                  // dopo questa pausa la frase parte già verso il Mac
