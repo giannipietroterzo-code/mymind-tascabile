@@ -409,7 +409,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.66";
+const VERSIONE = "1.67";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -545,7 +545,32 @@ function sceltaApp(segreto) {
     </div></div>`;
   $("restaQui").onclick = () => creaPin(segreto);
 }
+// Nell'app: un pulsante solo, che apre il lettore di QR. Il QR del Mac è il link della pagina con la chiave dopo #mm=:
+// la metto nell'indirizzo e riparto, come se il link si fosse aperto qui.
+function abbinaNellApp() {
+  $("app").innerHTML = `<div class="lock intro">
+    <div class="lock-top"><div class="logo-big">${LOGO}</div><h1>MyMind</h1><p>Il tuo secondo cervello, dal telefono, ovunque sei. Cifrato dal telefono al Mac.</p></div>
+    <div class="scelta-app">
+      <p class="passo">Sul Mac apri MyMind → <b>Impostazioni</b> → <b>Telefono, ovunque</b> → <b>Abbina un telefono</b>.</p>
+      <button class="btn main" id="inquadra">${svg("camera")}Inquadra il QR</button>
+      <small id="inqMsg">Poi scegli un PIN: chiude la chiave dentro l'app.</small>
+    </div></div>`;
+  $("inquadra").onclick = async () => {
+    const msg = $("inqMsg");
+    try {
+      const t = await NATIVO.inquadra(), i = t.indexOf("#mm=");
+      if (i < 0) { msg.textContent = "Questo QR non è quello di MyMind: sul Mac apri Abbina un telefono."; msg.className = "bad"; return; }
+      history.replaceState(null, "", location.pathname + t.slice(i));
+      avvio();
+    } catch (e) {
+      if (/annullato/.test(e?.message || e)) return;
+      msg.textContent = "Il lettore di QR non parte (" + (e?.message || e) + "). Riprova tra un momento: la prima volta Android lo scarica.";
+      msg.className = "bad";
+    }
+  };
+}
 function nessunAbbinamento() {
+  if (NATIVO.app && NATIVO.Scanner) return abbinaNellApp();
   $("app").innerHTML = `<div class="lock intro">
     <div class="lock-top"><div class="logo-big">${LOGO}</div><h1>MyMind tascabile</h1><p>Il tuo secondo cervello, dal telefono, ovunque sei. Cifrato dal telefono al Mac: chi sta in mezzo vede solo byte a caso.</p></div>
     <ol class="how"><li><span>1</span><div><b>Sul Mac</b> apri MyMind → Impostazioni → <b>Telefono, ovunque</b> → Abbina un telefono.</div></li>

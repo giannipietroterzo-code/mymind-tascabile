@@ -10,7 +10,7 @@ const NATIVO = (() => {
   const P = (n) => (app ? C.Plugins?.[n] || C.registerPlugin?.(n) : null);
   const SITO = "https://giannipietroterzo-code.github.io/mymind-tascabile/";
   const N = {
-    app, Telefono: P("AscoltoTelefono"), Condivisi: P("Condivisi"), App: P("App"),
+    app, Telefono: P("AscoltoTelefono"), Condivisi: P("Condivisi"), App: P("App"), Scanner: P("ScannerQR"),
     sito: SITO,
     apk: "https://github.com/giannipietroterzo-code/mymind-tascabile/releases/latest/download/MyMind.apk",
     pacchetto: "casa.mymind.tascabile",
@@ -68,6 +68,8 @@ const NATIVO = (() => {
     return N.orecchio;
   })();
   N.scaricaItaliano = () => T.scarica({ language: "it-IT" });
+  // il QR dell'abbinamento, inquadrato dentro l'app (lettore di Google Play Services): restituisce il testo del codice
+  N.inquadra = async () => (await N.Scanner.inquadra()).testo || "";
 
   // —— abbinamento: mymind://abbina?mm=…&n=… → la stessa pagina con #mm=… (la legge app.js) ——
   const link = (url) => {

@@ -859,3 +859,6 @@ body.mino-aperto #minoBtn, body:has(.lock) #minoBtn { display: none; }
 .scelta-app .btn { width: 100%; text-decoration: none; }
 .scelta-app small { color: var(--muted); font-size: 13px; line-height: 1.45; padding: 0 6px 6px; }
 .codice-box[hidden] { display: none; }
+.scelta-app .passo { margin: 0 0 6px; color: var(--muted); font-size: 15px; line-height: 1.5; }
+.scelta-app .passo b { color: var(--text); font-weight: 600; }
+.scelta-app small.bad { color: var(--bad); }
