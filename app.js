@@ -409,7 +409,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.63";
+const VERSIONE = "1.64";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -1482,6 +1482,7 @@ async function genera(chat, freshImages) {
         ? " La nota si aggiorna da sola dopo ogni tua risposta: un archivista rilegge lo scambio e ci mette quello che conta (fatti, numeri, "
           + "decisioni, correzioni). Se l'utente ti dà informazioni nuove o ti chiede di annotare, correggere o togliere qualcosa, rispondi "
           + "normalmente e conferma in breve: non dirgli che deve aggiornarla lui e non dire che non puoi."
+          + " Se in questa chat, prima, hai scritto che la nota si aggiorna solo con un pulsante o che non puoi cambiarla, valeva allora: adesso non vale più, non ripeterlo."
         : " Non modifichi tu la nota: dal Mac l'utente può aggiornarla con «Aggiorna la nota».");
     }
     // fonti indicate: il testo intero va dentro il messaggio che le indica, come un documento allegato
@@ -1572,9 +1573,11 @@ async function cercaRimandi(chat, reply, wid) {
 }
 async function autoNota(chat, reply, wid) {
   const prima = chat.messages.slice(0, chat.messages.indexOf(reply)).reverse().find((m) => m.role === "user");
+  const i = chat.messages.indexOf(prima), lui = chat.messages[i - 2], mio = chat.messages[i - 1];
+  const contesto = lui?.role === "user" && mio?.role === "assistant" ? `UTENTE: ${lui.content.slice(0, 1200)}\n\nASSISTENTE: ${mio.content.slice(0, 1800)}` : "";
   reply.notaAuto = { stato: "controllo" }; aggiornaMsg(chat, reply);
   try {
-    const r = await api("POST", `workspace/${wid}/nota/auto`, { domanda: prima?.content || "", risposta: reply.content, chat: chat.id, pos: chat.messages.indexOf(reply) });
+    const r = await api("POST", `workspace/${wid}/nota/auto`, { domanda: prima?.content || "", risposta: reply.content, contesto, chat: chat.id, pos: chat.messages.indexOf(reply) });
     if (r.modifiche.length) { reply.notaAuto = { stato: "fatto", modifiche: r.modifiche }; A.nota = null; navigator.vibrate?.([10, 60, 10]); }
     else delete reply.notaAuto;
   } catch (e) { reply.notaAuto = { stato: "errore", errore: e.message }; }
