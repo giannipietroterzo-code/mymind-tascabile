@@ -892,7 +892,7 @@ function mvFrase(testo, g) {                              // una frase pronta da
   if (!testo) return;
   if (testo.length < 28 && !MV.finito) { MV.breve = testo; return; }        // troppo corta da sola: aspetta la prossima
   MV.breve = "";
-  MV.frasi.push({ testo, audio: MV.kokoro && !mvVoceQui() ? MINO_CASA.audio(testo, MV.vel).catch(() => null) : Promise.resolve(null) });
+  MV.frasi.push({ testo, audio: (MV.kokoro || MV.google) && !mvVoceQui() ? MINO_CASA.audio(testo, MV.vel).catch(() => null) : Promise.resolve(null) });
   mvAvanti(g);
 }
 

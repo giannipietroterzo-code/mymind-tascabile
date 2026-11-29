@@ -161,7 +161,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.69";
+const VERSIONE = "1.70";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -1579,20 +1579,26 @@ const MINO_OP = { nuovo: ["plus", "Annotato"], cambiato: ["edit", "Cambiato"], c
 // Regola presa da IRIS: UN GIRO ALLA VOLTA. Ogni volta che parte qualcosa di nuovo (ascolto, risposta, chiusura) il giro
 // di prima viene fermato, e non può più né parlare né scrivere sullo schermo (ogni suo passo controlla MV.giro).
 const MV_VELOCITA = [1, 1.08, 1.15, 1.22, 1.3, 1.45];
-// Le voci stanno tutte sul Mac. Nicola e Sara (Kokoro) hanno il timbro più naturale ma la cadenza non è da madrelingua;
-// Paola (Piper) ha la cadenza italiana e un timbro più meccanico.
+// Le voci stanno tutte sul Mac. Charon e Orus sono di Google (Chirp 3 HD, come IRIS): italiane vere, il Mac manda a Google
+// solo le frasi di Mino, con un tetto mensile in comune con IRIS (server.py, voce_google). Nicola e Sara (Kokoro) hanno il
+// timbro più naturale ma la cadenza non è da madrelingua; Paola (Piper) ha la cadenza italiana e un timbro più meccanico.
 const MV_VOCI = [
+  { id: "charon", nome: "Charon", google: true, come: "voce di Google, la stessa di IRIS: italiana vera, uomo", prova: "Ecco, questa è la voce di Charon, la stessa di IRIS. Dimmi tu se ti torna." },
+  { id: "orus", nome: "Orus", google: true, come: "voce di Google: italiana vera, uomo, più giovane", prova: "Ecco, questa è la voce di Orus. Dimmi tu se ti torna." },
   { id: "nicola", nome: "Nicola", come: "timbro naturale, cadenza un po' straniera", prova: "Ecco, questa è la voce di Nicola. Dimmi tu se ti torna." },
   { id: "sara", nome: "Sara", come: "timbro naturale, cadenza un po' straniera", prova: "Ecco, questa è la voce di Sara. Dimmi tu se ti torna." },
   { id: "paola", nome: "Paola", come: "cadenza italiana, timbro più meccanico", prova: "Ecco, questa è la voce di Paola. Dimmi tu se ti torna." },
 ];
 // Nell'app Android, dopo le voci del Mac vengono quelle del telefono: solo italiane, solo senza rete (nativo.js). Hanno
-// nomi tecnici («it-it-x-itd-local»), quindi si chiamano Telefono 1, 2, 3… nell'ordine del motore; il nome vero è nel
-// messaggio che compare quando la scegli. Tenendo premuto il nome della voce si aprono le impostazioni per scaricarne altre.
+// nomi tecnici («it-it-x-itd-local»): quelle scelte hanno un nome vero (VOCI_TELEFONO) e sono le sole che compaiono; se il
+// telefono non ne ha nessuna, compaiono tutte come Telefono 1, 2, 3… Tenendo premuto il nome della voce si aprono le
+// impostazioni di Android per scaricarne altre.
+const VOCI_TELEFONO = { "it-it-x-itc-local": "Marco", "it-it-x-itd-local": "Luca" };     // scelte sul Redmi il 29/11/2026
 NATIVO.voci.then((voci) => {
-  voci.filter((v) => v.installata).forEach((v, i) => MV_VOCI.push({ id: "tel:" + v.nome, qui: v.nome, nome: "Telefono " + (i + 1),
-    come: "voce del telefono, senza rete (" + v.nome + "). Tieni premuto per scaricarne altre",
-    prova: "Ecco, questa è una voce del telefono: lavora senza rete. Dimmi tu se ti torna." }));
+  const ci = voci.filter((v) => v.installata), scelte = ci.filter((v) => VOCI_TELEFONO[v.nome]);
+  (scelte.length ? scelte : ci).forEach((v, i) => MV_VOCI.push({ id: "tel:" + v.nome, qui: v.nome, nome: VOCI_TELEFONO[v.nome] || "Telefono " + (i + 1),
+    come: "voce del telefono, senza rete. Tieni premuto per scaricarne altre",
+    prova: `Ecco, sono ${VOCI_TELEFONO[v.nome] || "una voce del telefono"}: lavoro senza rete. Dimmi tu se ti piaccio.` }));
   mvEl("mvVoce") && (mvEl("mvVoce").textContent = (MV_VOCI.find((v) => v.id === MV.voce) || MV_VOCI[0]).nome);
 });
 const MV = { vel: +localStorage.getItem("mino.velocita") || 1.15, giro: 0, stato: "spento", energia: 0, liscia: 0, rot: 0, onde: [], frasi: [], suona: false, finito: true, audio: null, sr: null, kokoro: null, orecchio: null, modo: localStorage.getItem("mino.orecchio") || (NATIVO.app ? "chrome" : "casa"), mic: null, voce: localStorage.getItem("mino.voce") || "nicola", breve: "" };
@@ -1622,8 +1628,9 @@ function minoVoceApri(ascolta, testo) {                  // ascolta: parte già 
     scrivi();
     const voce = el.querySelector("#mvVoce"), nomeVoce = () => { voce.textContent = (MV_VOCI.find((v) => v.id === MV.voce) || MV_VOCI[0]).nome; };
     voce.onclick = () => {                                 // cambia voce e si fa sentire subito, senza riaprire il microfono
-      const v = MV_VOCI[(MV_VOCI.findIndex((x) => x.id === MV.voce) + 1) % MV_VOCI.length]; MV.voce = v.id; localStorage.setItem("mino.voce", v.id); nomeVoce(); toast(v.nome + ": " + v.come);
-      if (MV.kokoro === false && !v.qui) return;
+      const ci = MV_VOCI.filter((x) => x.id === MV.voce || !x.google || MV.google);           // le voci di Google solo se ci sono (chiave, tetto)
+      const v = ci[(ci.findIndex((x) => x.id === MV.voce) + 1) % ci.length]; MV.voce = v.id; localStorage.setItem("mino.voce", v.id); nomeVoce(); toast(v.nome + ": " + v.come);
+      if (MV.kokoro === false && !v.qui && !v.google) return;
       mvFerma(); const g = MV.giro; MV.zitto = true; MV.finito = true; mvFrase(v.prova, g);
     };
     voce.oncontextmenu = (e) => {                          // tenendo premuto: le impostazioni di Android, per scaricare altre voci
@@ -1656,7 +1663,7 @@ function minoVoceApri(ascolta, testo) {                  // ascolta: parte già 
       if (!MV.an) { const fonte = MV.ctx.createMediaElementSource(MV.audio); MV.an = MV.ctx.createAnalyser(); MV.an.fftSize = 256; fonte.connect(MV.an); MV.an.connect(MV.ctx.destination); MV.onda = new Uint8Array(MV.an.fftSize); }
     } catch {}
     // cosa sa fare il Mac: la voce IA e l'ascolto in casa (e intanto li accende)
-    if (!MV.capacita) MV.capacita = MINO_CASA.api("GET", "mino/voce").then((r) => { MV.kokoro = !!r.disponibile; MV.orecchio = !!r.ascolto; mvOrecchio(); }).catch(() => { MV.kokoro = false; MV.orecchio = false; MV.capacita = null; });
+    if (!MV.capacita) MV.capacita = MINO_CASA.api("GET", "mino/voce").then((r) => { MV.kokoro = !!r.disponibile; MV.orecchio = !!r.ascolto; MV.google = !!r.google; mvOrecchio(); }).catch(() => { MV.kokoro = false; MV.orecchio = false; MV.capacita = null; });
     const cs = getComputedStyle(el); MV.acc = cs.getPropertyValue("--m-acc").trim() || "#f5c518"; MV.ink = cs.getPropertyValue("--muted").trim() || "#a9a59b";
     mvStato("riposo", ""); mvOrecchio();
     requestAnimationFrame(mvDisegna);
