@@ -21,8 +21,9 @@ const NATIVO = (() => {
   document.documentElement.classList.add("nativo");
 
   // —— ascolto: SpeechRecognition sopra il riconoscitore on-device di Android ——
-  // Una sessione = una frase: Android si ferma da solo alla pausa. Le parole arrivano man mano (partialResults);
-  // alla chiusura l'ultima versione diventa definitiva. Mino riapre lui se ti eri fermato a metà.
+  // Una sessione = una frase. Da Android 13 a segmenti: il microfono resta aperto, alle pause Android consegna un pezzo e a
+  // chiudere è Mino (silenzio vero, MV_FINE_FRASE). Prima, o dove il riconoscitore non lo sa fare, Android si ferma da solo
+  // alla pausa e Mino riapre se ti eri fermato a metà. Le parole arrivano man mano (partialResults, sempre tutto il testo).
   const T = N.Telefono;
   class AscoltoTelefono {
     constructor() { this.lang = "it-IT"; this.interimResults = true; this.continuous = false; this.maxAlternatives = 1; this._subs = []; this._testo = ""; this._fatto = false; this._sentito = false; }
@@ -41,7 +42,7 @@ const NATIVO = (() => {
           if (d.status === "started") this.onaudiostart?.({});
           else if (d.status === "stopped") setTimeout(() => this._fine(), 250);      // l'ultimo pezzo arriva un attimo dopo
         }));
-        T.start({ language: this.lang })
+        T.start({ language: this.lang, continuo: true })                         // a segmenti dove c'è (Android 13+): un'apertura sola per frase
           .then((r) => { if (r?.matches?.[0]) { this._testo = r.matches[0]; } this._fine(); })
           .catch((e) => {
             const m = String(e?.message || e);
