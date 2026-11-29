@@ -161,7 +161,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.68";
+const VERSIONE = "1.69";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -1586,6 +1586,15 @@ const MV_VOCI = [
   { id: "sara", nome: "Sara", come: "timbro naturale, cadenza un po' straniera", prova: "Ecco, questa è la voce di Sara. Dimmi tu se ti torna." },
   { id: "paola", nome: "Paola", come: "cadenza italiana, timbro più meccanico", prova: "Ecco, questa è la voce di Paola. Dimmi tu se ti torna." },
 ];
+// Nell'app Android, dopo le voci del Mac vengono quelle del telefono: solo italiane, solo senza rete (nativo.js). Hanno
+// nomi tecnici («it-it-x-itd-local»), quindi si chiamano Telefono 1, 2, 3… nell'ordine del motore; il nome vero è nel
+// messaggio che compare quando la scegli. Tenendo premuto il nome della voce si aprono le impostazioni per scaricarne altre.
+NATIVO.voci.then((voci) => {
+  voci.filter((v) => v.installata).forEach((v, i) => MV_VOCI.push({ id: "tel:" + v.nome, qui: v.nome, nome: "Telefono " + (i + 1),
+    come: "voce del telefono, senza rete (" + v.nome + "). Tieni premuto per scaricarne altre",
+    prova: "Ecco, questa è una voce del telefono: lavora senza rete. Dimmi tu se ti torna." }));
+  mvEl("mvVoce") && (mvEl("mvVoce").textContent = (MV_VOCI.find((v) => v.id === MV.voce) || MV_VOCI[0]).nome);
+});
 const MV = { vel: +localStorage.getItem("mino.velocita") || 1.15, giro: 0, stato: "spento", energia: 0, liscia: 0, rot: 0, onde: [], frasi: [], suona: false, finito: true, audio: null, sr: null, kokoro: null, orecchio: null, modo: localStorage.getItem("mino.orecchio") || (NATIVO.app ? "chrome" : "casa"), mic: null, voce: localStorage.getItem("mino.voce") || "nicola", breve: "" };
 const MV_SILENZIO = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 const mvAperto = () => !!document.getElementById("minoParla")?.classList.contains("open");
@@ -1614,8 +1623,11 @@ function minoVoceApri(ascolta, testo) {                  // ascolta: parte già 
     const voce = el.querySelector("#mvVoce"), nomeVoce = () => { voce.textContent = (MV_VOCI.find((v) => v.id === MV.voce) || MV_VOCI[0]).nome; };
     voce.onclick = () => {                                 // cambia voce e si fa sentire subito, senza riaprire il microfono
       const v = MV_VOCI[(MV_VOCI.findIndex((x) => x.id === MV.voce) + 1) % MV_VOCI.length]; MV.voce = v.id; localStorage.setItem("mino.voce", v.id); nomeVoce(); toast(v.nome + ": " + v.come);
-      if (MV.kokoro === false) return;
+      if (MV.kokoro === false && !v.qui) return;
       mvFerma(); const g = MV.giro; MV.zitto = true; MV.finito = true; mvFrase(v.prova, g);
+    };
+    voce.oncontextmenu = (e) => {                          // tenendo premuto: le impostazioni di Android, per scaricare altre voci
+      if (!NATIVO.Voce) return; e.preventDefault(); NATIVO.vociImpostazioni()?.catch(() => toast("Non riesco ad aprire le impostazioni della voce"));
     };
     nomeVoce();
     el.querySelector("#mvOrecchio").onclick = () => {

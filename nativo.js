@@ -10,11 +10,12 @@ const NATIVO = (() => {
   const P = (n) => (app ? C.Plugins?.[n] || C.registerPlugin?.(n) : null);
   const SITO = "https://giannipietroterzo-code.github.io/mymind-tascabile/";
   const N = {
-    app, Telefono: P("AscoltoTelefono"), Condivisi: P("Condivisi"), App: P("App"), Scanner: P("ScannerQR"),
+    app, Telefono: P("AscoltoTelefono"), Condivisi: P("Condivisi"), App: P("App"), Scanner: P("ScannerQR"), Voce: P("VoceTelefono"),
     sito: SITO,
     apk: "https://github.com/giannipietroterzo-code/mymind-tascabile/releases/latest/download/MyMind.apk",
     pacchetto: "casa.mymind.tascabile",
     orecchio: null,            // null = ancora da capire · true = il telefono ascolta da sé · false = no (manca il pacchetto, Android vecchio)
+    voci: Promise.resolve([]), // le voci italiane del telefono che lavorano senza rete: [{ nome, paese, qualita, installata }]
   };
   if (!app) return N;
   document.documentElement.classList.add("nativo");
@@ -68,6 +69,24 @@ const NATIVO = (() => {
     return N.orecchio;
   })();
   N.scaricaItaliano = () => T.scarica({ language: "it-IT" });
+  // —— voce: speechSynthesis sopra il motore di sintesi di Android, SOLO voci senza rete (plugin VoceTelefono) ——
+  // Nella WebView speechSynthesis non c'è: senza questo, quando la voce del Mac manca Mino resta muto. Una voce che
+  // chiede la rete il plugin non la elenca e non la usa mai; u.voice (dall'elenco qui sotto) sceglie quale.
+  if (N.Voce) {
+    N.voci = N.Voce.voci().then((r) => r.voci || []).catch(() => []);
+    let elenco = [];
+    N.voci.then((v) => { elenco = v.filter((x) => x.installata).map((x) => ({ name: x.nome, voiceURI: x.nome, lang: "it-" + (x.paese || "IT"), localService: true, default: false })); });
+    // la WebView ha già un speechSynthesis (muto) in sola lettura: si rimpiazza con defineProperty, non con =
+    const metti = (nome, valore) => Object.defineProperty(window, nome, { value: valore, configurable: true, writable: true });
+    metti("SpeechSynthesisUtterance", class { constructor(t) { this.text = t || ""; this.lang = "it-IT"; this.rate = 1; this.voice = null; } });
+    metti("speechSynthesis", {
+      speak: (u) => N.Voce.parla({ testo: u.text, voce: u.voice?.name || "", velocita: u.rate || 1 })
+        .then(() => u.onend?.({})).catch((e) => u.onerror?.({ error: String(e?.message || e) })),
+      cancel: () => { N.Voce.ferma().catch(() => {}); },
+      getVoices: () => elenco,
+    });
+  }
+  N.vociImpostazioni = () => N.Voce?.impostazioni();
   // il QR dell'abbinamento, inquadrato dentro l'app (lettore di Google Play Services): restituisce il testo del codice
   N.inquadra = async () => (await N.Scanner.inquadra()).testo || "";
 

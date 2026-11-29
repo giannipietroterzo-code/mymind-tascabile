@@ -884,12 +884,15 @@ function mvAscoltaChrome(daSolo) {
   try { avvia(); } catch { chiuso = true; clearTimeout(timer); MV.scade = null; mvStato("riposo", "Il microfono non parte"); }
 }
 
+// la voce scelta è del dispositivo (nell'app Android: una voce del telefono senza rete)? → il suo nome, sennò null
+const mvVoceQui = () => MV_VOCI.find((v) => v.id === MV.voce)?.qui || null;
+
 function mvFrase(testo, g) {                              // una frase pronta da dire: l'audio si prepara subito, si suona al suo turno
   testo = mvPulito(MV.breve + " " + testo);
   if (!testo) return;
   if (testo.length < 28 && !MV.finito) { MV.breve = testo; return; }        // troppo corta da sola: aspetta la prossima
   MV.breve = "";
-  MV.frasi.push({ testo, audio: MV.kokoro ? MINO_CASA.audio(testo, MV.vel).catch(() => null) : Promise.resolve(null) });
+  MV.frasi.push({ testo, audio: MV.kokoro && !mvVoceQui() ? MINO_CASA.audio(testo, MV.vel).catch(() => null) : Promise.resolve(null) });
   mvAvanti(g);
 }
 
@@ -908,6 +911,7 @@ async function mvAvanti(g) {
     MV.audio.src = url; MV.audio.play().catch(poi);
   } else if (window.speechSynthesis) {                    // senza la voce IA: quella del dispositivo
     const u = new SpeechSynthesisUtterance(f.testo); u.lang = "it-IT"; u.rate = MV.vel; u.onend = poi; u.onerror = poi; MV.finta = true;
+    const qui = mvVoceQui(); if (qui) u.voice = speechSynthesis.getVoices().find((v) => v.name === qui) || null;
     speechSynthesis.speak(u);
   } else setTimeout(poi, 400 + f.testo.length * 55);
 }
