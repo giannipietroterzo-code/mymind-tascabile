@@ -884,6 +884,38 @@ function mvAscoltaChrome(daSolo) {
   try { avvia(); } catch { chiuso = true; clearTimeout(timer); MV.scade = null; mvStato("riposo", "Il microfono non parte"); }
 }
 
+// —— «Ciky» detto ad alta voce ——  Il riconoscitore del dispositivo (Apple sul Mac, Android sul telefono, sempre senza rete)
+// passa qui quello che sente; il nome si cerca qui, uguale per tutti. Come lo scrivono i riconoscitori: Ciky, Chiky, Kiki,
+// ma anche Jackie e Jacky (Apple, 29/11: «Ciky» → «Jackie»), e parole vere come «chicchi»: una parola intera «ci/gia + chi».
+// Le forme che sono solo un nome valgono ovunque; le parole vere dell'italiano (chicchi, cachi, cicci…) solo a inizio frase
+// o dopo «ehi», «ok», «senti»: «ho comprato i chicchi di mais» non deve aprire Ciky. Dopo il nome si aspetta che finisci
+// la frase (1,3 s senza parole nuove): se c'è una domanda va a Ciky, se c'è solo il nome si apre l'ascolto.
+// spegni() ferma l'ascolto del nome e dice se si può andare avanti (false: nel frattempo è cambiato tutto).
+const SVEGLIA_NOME = /^(c|ch|k|j|g|gi|ci)h?(i|ì|a)(c|cc|ch|k|kk|ck|q)h?(ie|ey|i|ì|y)$/iu;
+const SVEGLIA_PAROLE = new Set(["chicchi", "cachi", "cicci", "giacchi", "chicci", "cacchi", "kaki"]);      // italiano vero: solo a inizio frase
+let svegliaTimer = 0;
+function svegliaNome(testo) {                              // → quello che hai detto dopo il nome, o null se il nome non c'è
+  const parole = [...String(testo || "").matchAll(/[\p{L}]+|[\n.!?]+/gu)];
+  for (let k = parole.length - 1; k >= 0; k--) {
+    const w = parole[k][0].toLowerCase();
+    if (!SVEGLIA_NOME.test(w)) continue;
+    const prima = parole[k - 1]?.[0].toLowerCase();
+    if (SVEGLIA_PAROLE.has(w) && prima && !/^[\n.!?]+$/.test(prima) && !["ehi", "ei", "hey", "ok", "okay", "senti", "ciao", "ehm"].includes(prima)) continue;
+    return String(testo).slice(parole[k].index + parole[k][0].length).replace(/^[\s,.!?:;]+/, "").replace(/\s+/g, " ").trim();
+  }
+  return null;
+}
+function svegliaSente(testo, spegni) {
+  const dopo = svegliaNome(testo);
+  if (dopo == null) return;
+  clearTimeout(svegliaTimer);
+  svegliaTimer = setTimeout(() => {
+    if (spegni() === false) return;
+    navigator.vibrate?.(12);
+    dopo ? minoVoceApri(false, dopo, true) : minoVoceApri(true);
+  }, dopo ? 1300 : 900);
+}
+
 // la voce scelta è del dispositivo (nell'app Android: una voce del telefono senza rete)? → il suo nome, sennò null
 const mvVoceQui = () => MV_VOCI.find((v) => v.id === MV.voce)?.qui || null;
 
