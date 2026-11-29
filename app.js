@@ -161,7 +161,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.72";
+const VERSIONE = "1.73";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -900,23 +900,8 @@ async function diarioSheet(giorno) {
   s.querySelector(".di-giorni .on")?.scrollIntoView({ inline: "center", block: "nearest" });
   if (d.in_corso && !d.riassunto) setTimeout(() => { if (s.querySelector(".di-attesa")) diarioSheet(giorno); }, 7000);
 }
-// «Ciky» con l'app aperta (solo nell'app Android): si ascolta il nome quando l'app è davanti, sbloccata, la schermata di Ciky
-// è chiusa e Ciky non sta già ascoltando. Si spegne dal menu ⋯ (chiave «ciky.sveglia»).
-let svegliaOra = false;
-function svegliaControlla() {
-  if (!NATIVO.app || !NATIVO.svegliaParti) return;
-  const vuoi = localStorage.getItem("ciky.sveglia") !== "0" && NATIVO.orecchio === true && document.visibilityState === "visible"
-    && !!A.sec && !mvAperto() && !Mino.ascolto && !NATIVO.occupato;
-  if (vuoi === svegliaOra) return;
-  svegliaOra = vuoi;
-  if (vuoi) NATIVO.svegliaParti((testo) => svegliaOra && svegliaSente(testo, () => { if (!svegliaOra) return false; svegliaOra = false; NATIVO.svegliaFerma(); }));
-  else NATIVO.svegliaFerma();
-}
-if (NATIVO.app) { setInterval(svegliaControlla, 800); document.addEventListener("visibilitychange", svegliaControlla); }
 function menu() {
-  const sv = localStorage.getItem("ciky.sveglia") !== "0";
   const s = sheet(`<div class="menu">
-    ${NATIVO.app && NATIVO.orecchio ? `<button data-m="sveglia">${svg("mic")}<span><b>Chiamami per nome</b><small>${sv ? "Acceso: con l'app aperta di' «Ciky», senza rete" : "Spento: Ciky si apre solo col pulsante"}</small></span></button>` : ""}
     <button data-m="diario">${svg("ws_calendario")}<span><b>Diario</b><small>Cosa hai fatto e deciso, giorno per giorno</small></span></button>
     <button data-m="stile">${svg("spark")}<span><b>Stile</b><small>${STILI[pref.stile || "atelier"][0]} · ${STILI[pref.stile || "atelier"][1]}</small></span></button>
     <button data-m="tema">${svg(document.documentElement.dataset.theme === "dark" ? "sun" : "moon")}<span><b>Tema</b><small>${{ auto: "Come il telefono", light: "Chiaro", dark: "Scuro" }[pref.tema]}</small></span></button>
@@ -928,10 +913,6 @@ function menu() {
   s.querySelector('[data-m="blocca"]').onclick = () => { closeSheet(); blocca(); };
   if (s.querySelector('[data-m="pc"]')) s.querySelector('[data-m="pc"]').onclick = () => collegaPc();
   s.querySelector('[data-m="diario"]').onclick = () => diarioSheet();
-  s.querySelector('[data-m="sveglia"]') && (s.querySelector('[data-m="sveglia"]').onclick = () => {
-    localStorage.setItem("ciky.sveglia", sv ? "0" : "1"); closeSheet(); svegliaControlla();
-    toast(sv ? "Non ascolto più il mio nome" : "Con l'app aperta di' «Ciky» e ti ascolto");
-  });
   s.querySelector('[data-m="stile"]').onclick = () => { pref.stile = pref.stile === "tech" ? "atelier" : "tech"; savePref(); applicaTema(); closeSheet(); toast("Stile " + STILI[pref.stile][0]); };
   s.querySelector('[data-m="pin"]').onclick = () => { closeSheet(); const sec = A.sec; pinPad({ titolo: "Nuovo PIN", sotto: "Sei cifre.", onPin: async (p) => { await Cassa.chiudi(p, sec); toast("PIN cambiato"); casa(); } }); };
   s.querySelector('[data-m="via"]').onclick = async () => { closeSheet(); if (await ask("Cancello la chiave da questo telefono? Per tornare a usarlo serve un nuovo abbinamento dal Mac.", "Dimentica", true)) { Cassa.cancella(); Busta.svuota(); Tunnel.ferma(); A.sec = null; nessunAbbinamento(); } };
