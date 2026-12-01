@@ -237,7 +237,32 @@ details.think div { white-space: pre-wrap; padding: 8px 0 0 12px; border-left: 2
 .comp textarea { flex: 1; min-width: 0; border: 0; outline: 0; resize: none; background: none; font-size: 16px; line-height: 1.4; padding: 11px 6px; max-height: 160px; }
 .comp textarea::placeholder { color: var(--faint); }
 .comp .ib { width: 42px; height: 42px; border-radius: 50%; }
-.comp #cam, .comp #clip { width: 38px; }   /* due pulsanti a sinistra: un filo più stretti per lasciare spazio al testo */
+.comp #cam, .comp #clip, .comp #atBtn { width: 38px; }
+.comp #atBtn.on { color: var(--ws-text); background: var(--ws-soft); }
+/* @: l'elenco delle fonti sopra la casella */
+.comp { position: relative; }
+.menz { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 30; max-height: min(380px, 52vh); display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 18px 48px rgba(0,0,0,.28), var(--shadow); overflow: hidden;
+  animation: mzSu .16s ease-out; }
+.menz[hidden] { display: none; }
+@keyframes mzSu { from { opacity: 0; transform: translateY(6px); } }
+.mzh { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.mzh svg.i { width: 16px; height: 16px; color: var(--ws-text); } .mzh b { color: var(--text); font-weight: 650; }
+.mzh em { font-style: normal; color: var(--ws-text); } .mzh .cnt { margin-left: auto; font-size: 12px; color: var(--faint); }
+.mzl { overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; overscroll-behavior: contain; }
+.mzv { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 8px; border-radius: 12px; text-align: left; min-height: 54px; }
+.mzv.on { background: var(--ws-soft); } .mzv.on b { color: var(--ws-text); }
+.mzv .th { width: 40px; height: 40px; border-radius: 10px; flex: none; display: grid; place-items: center; overflow: hidden; background: var(--bg); border: 1px solid var(--line); color: var(--muted); }
+.mzv .th img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mzv .in { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.mzv b { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mzv small { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mzv .ok { color: var(--ws-text); flex: none; } .mzv .ok svg.i { width: 16px; height: 16px; }
+.menz .vuoto { padding: 18px 14px; color: var(--muted); font-size: 13.5px; margin: 0; }
+.mzp { display: flex; gap: 14px; padding: 7px 14px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--faint); }
+.mzp kbd { font: 600 10.5px/1 ui-monospace, monospace; padding: 2px 5px; border-radius: 5px; border: 1px solid var(--line); background: var(--bg); margin-right: 3px; color: var(--muted); }
+@media (pointer: coarse) { .mzp { display: none; } }
+[data-stile="tech"] .menz { border-radius: 10px; } [data-stile="tech"] .mzv, [data-stile="tech"] .mzv .th { border-radius: 6px; }   /* due pulsanti a sinistra: un filo più stretti per lasciare spazio al testo */
 .att { display: flex; gap: 8px; overflow-x: auto; padding: 0 4px 8px; }
 .att .pin { flex: none; } .att .pin button { display: grid; margin-left: 2px; } .att .pin button svg.i { width: 13px; height: 13px; }
 .att .ph { position: relative; flex: none; } .att .ph img { width: 54px; height: 54px; border-radius: 12px; object-fit: cover; display: block; }

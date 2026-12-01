@@ -161,7 +161,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.74";
+const VERSIONE = "1.75";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -1182,7 +1182,8 @@ function disegnaComposer() {
   const prima = $("input"), scritto = prima?.value || "", cur = prima ? [prima.selectionStart, prima.selectionEnd] : null, aFuoco = prima && document.activeElement === prima;
   c.innerHTML = `<div class="comp">
     ${A.pins.length || A.foto.length ? `<div class="att">${A.pins.map((p, k) => `<span class="pin">${svg(TIPO_IC[p.tipo] || "file")}${esc(p.nome)}<button data-xp="${k}">${svg("x")}</button></span>`).join("")}${A.foto.map((f, k) => `<span class="ph"><img src="${f.url}" alt=""><button data-xf="${k}">${svg("x")}</button></span>`).join("")}</div>` : ""}
-    <div class="box"><button class="ib" id="cam" aria-label="Scatta una foto">${svg("camera")}</button><button class="ib" id="clip" aria-label="Foto dalla galleria">${svg("image")}</button>
+    <div class="menz" id="menz" role="listbox" hidden></div>
+    <div class="box"><button class="ib" id="cam" aria-label="Scatta una foto">${svg("camera")}</button><button class="ib" id="clip" aria-label="Foto dalla galleria">${svg("image")}</button>${isSpecial() ? "" : `<button class="ib" id="atBtn" aria-label="Indica una fonte" title="Indica una foto o un documento (o scrivi @)">${svg("at")}</button>`}
       <textarea id="input" rows="1" placeholder="${A.chat ? "Rispondi…" : "Scrivi…"}" enterkeyhint="enter"></textarea>
       <button class="ib main" id="send" aria-label="Invia">${svg(A.busy ? "stop" : "up")}</button></div>
     <input type="file" id="pick" accept="image/*" multiple hidden><input type="file" id="scatto" accept="image/*" capture="environment" hidden></div>`;
@@ -1194,6 +1195,7 @@ function disegnaComposer() {
     const v = inp.value, c = inp.selectionStart; disegnaComposer();
     const n = $("input"); n.value = v; n.setSelectionRange(c, c); autosize(); n.focus();
   });
+  menzioneAggancia(inp);
   $("send").onclick = () => A.busy ? A.ctrl?.abort() : invia();
   $("clip").onclick = () => $("pick").click();
   $("cam").onclick = () => $("scatto").click();       // apre direttamente la fotocamera posteriore
@@ -1201,6 +1203,76 @@ function disegnaComposer() {
   c.querySelectorAll("[data-xp]").forEach((b) => b.onclick = () => { const testo = togliCitazione($("input").value, A.pins[+b.dataset.xp].nome); A.pins.splice(+b.dataset.xp, 1); disegnaComposer(); $("input").value = testo; autosize(); });
   c.querySelectorAll("[data-xf]").forEach((b) => b.onclick = () => { A.foto.splice(+b.dataset.xf, 1); disegnaComposer(); });
   if (scritto) { autosize(); inp._specchio?.agg(); if (aFuoco) inp.focus(); }
+}
+// ---------------------------------------------------------------- @: indica una foto o un documento del workspace
+// Come sul Mac: scrivi «@» (o tocca il pulsante) e si apre l'elenco delle fonti con le miniature; scrivendo si filtra,
+// frecce e Invio sulla tastiera del PC, un tocco sul telefono. La scelta lascia «@nome» nella frase e attacca la fonte.
+const MZ = { aperto: false, q: "", sel: 0, voci: [], viaAt: false };
+function menzioneAggancia(inp) {
+  inp.addEventListener("input", () => {
+    const m = inp.value.slice(0, inp.selectionStart).match(/(?:^|\s)@([^\s@]*)$/);
+    if (m && !isSpecial()) { MZ.aperto && MZ.viaAt ? (MZ.q = m[1], menzioneDisegna()) : menzioneApri(m[1], true); }
+    else if (MZ.aperto && MZ.viaAt) menzioneChiudi();
+  });
+  inp.addEventListener("keydown", (e) => {
+    if (!MZ.aperto) return;
+    const n = MZ.voci.length;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { MZ.sel = n ? (MZ.sel + (e.key === "ArrowDown" ? 1 : n - 1)) % n : 0; menzioneEvidenzia(); }
+    else if ((e.key === "Enter" || e.key === "Tab") && !e.isComposing) { if (!n) return; menzioneScegli(MZ.voci[MZ.sel]); }
+    else if (e.key === "Escape") menzioneChiudi();
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
+  const b = $("atBtn");
+  if (b) { b.onpointerdown = (e) => e.preventDefault(); b.onclick = () => { MZ.aperto ? menzioneChiudi() : menzioneApri("", false); inp.focus(); }; }
+  if (!MZ.fuori) { MZ.fuori = true; document.addEventListener("pointerdown", (e) => { if (MZ.aperto && !e.target.closest("#menz, #atBtn, #input")) menzioneChiudi(); }); }
+  const box = $("menz");
+  box.addEventListener("pointerdown", (e) => e.preventDefault());          // il campo resta a fuoco (e la tastiera aperta)
+  box.addEventListener("click", (e) => { const v = e.target.closest("[data-mf]"); if (v) menzioneScegli(A.fonti.find((f) => f.id === v.dataset.mf)); });
+  box.addEventListener("mousemove", (e) => { const v = e.target.closest("[data-k]"); if (v && +v.dataset.k !== MZ.sel) { MZ.sel = +v.dataset.k; menzioneEvidenzia(false); } });
+}
+async function menzioneApri(q = "", viaAt = false) {
+  if (isSpecial()) return;
+  Object.assign(MZ, { aperto: true, q, viaAt, sel: 0 });
+  menzioneDisegna();
+  if (!A.fonti.length) { await caricaFonti(); if (MZ.aperto) menzioneDisegna(); }
+}
+function menzioneChiudi() { MZ.aperto = false; const b = $("menz"); if (b) { b.hidden = true; b.innerHTML = ""; } $("atBtn")?.classList.remove("on"); }
+function menzioneDisegna() {
+  const box = $("menz"); if (!box) return;
+  const q = MZ.q.toLowerCase(), nelNome = (f) => f.nome.toLowerCase().includes(q);
+  MZ.voci = A.fonti.filter((f) => !q || nelNome(f) || (f.extra?.descrizione || "").toLowerCase().includes(q)).sort((a, b) => (q ? nelNome(b) - nelNome(a) : 0)).slice(0, 60);
+  MZ.sel = Math.min(MZ.sel, Math.max(0, MZ.voci.length - 1));
+  const th = (f) => f.miniatura ? `<img data-src="workspace/${esc(A.wid)}/${esc(f.miniatura)}" alt="">` : svg(TIPO_IC[f.tipo] || "file");
+  const righe = MZ.voci.map((f, k) => `<button class="mzv" data-mf="${esc(f.id)}" data-k="${k}" role="option"><span class="th${f.tipo === "foto" ? " foto" : ""}">${th(f)}</span>
+    <span class="in"><b>${esc(f.nome)}</b><small>${esc(f.tipo)}${f.size ? ` · ${sizeTxt(f.size)}` : ""}${f.extra?.descrizione ? ` · ${esc(f.extra.descrizione.split("\n")[0].slice(0, 90))}` : ""}</small></span>
+    ${A.pins.some((p) => p.fonte === f.id) ? `<span class="ok">${svg("ok")}</span>` : ""}</button>`).join("");
+  const tot = A.fonti.length;
+  box.innerHTML = `<div class="mzh">${svg("at")}<b>Indica una fonte</b>${q ? `<em>«${esc(MZ.q)}»</em>` : ""}<span class="cnt">${q ? `${MZ.voci.length} di ${tot}` : `${tot} ${tot === 1 ? "fonte" : "fonti"}`}</span></div>`
+    + (righe ? `<div class="mzl">${righe}</div>` : `<p class="vuoto">${tot ? "Nessuna fonte con questo nome" : "Carico le fonti…"}</p>`)
+    + `<div class="mzp"><span><kbd>↑</kbd><kbd>↓</kbd> scegli</span><span><kbd>Invio</kbd> cita</span><span><kbd>Esc</kbd> chiudi</span></div>`;
+  box.hidden = false; $("atBtn")?.classList.add("on");
+  caricaImmagini(box);
+  menzioneEvidenzia();
+}
+function menzioneEvidenzia(scorri = true) {
+  const box = $("menz"); if (!box) return;
+  box.querySelectorAll(".mzv").forEach((v, k) => v.classList.toggle("on", k === MZ.sel));
+  if (scorri) box.querySelector(".mzv.on")?.scrollIntoView({ block: "nearest" });
+}
+function menzioneScegli(f) {
+  if (!f) return;
+  const t = $("input"), pos = t.selectionStart;
+  let prima = t.value.slice(0, pos);
+  if (MZ.viaAt) prima = prima.replace(/@[^\s@]*$/, "");
+  else if (prima && !/\s$/.test(prima)) prima += " ";
+  const dopo = t.value.slice(pos).replace(/^[^\s]*/, MZ.viaAt ? "" : "$&");
+  const ins = "@" + f.nome + (/^\s/.test(dopo) ? "" : " ");
+  const testo = prima + ins + dopo, cur = (prima + ins).length;
+  menzioneChiudi();
+  if (!A.pins.some((p) => p.fonte === f.id)) A.pins.push({ fonte: f.id, nome: f.nome, tipo: f.tipo });
+  disegnaComposer();                                       // la pillola sopra il campo
+  const n = $("input"); n.value = testo; n.setSelectionRange(cur, cur); autosize(); n.focus();
 }
 function autosize() { const t = $("input"); if (!t) return; t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 160) + "px"; t._specchio?.agg(); }
 async function toJpeg(file, lato = 1600) {
