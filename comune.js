@@ -531,7 +531,7 @@ function minoDisegna(inFondo = true) {
   const c = document.getElementById("minoCorpo"); if (!c) return;
   const tutti = Mino.vivo ? [...Mino.msgs, Mino.vivo] : Mino.msgs, giu = c.scrollHeight - c.scrollTop - c.clientHeight < 120;
   c.innerHTML = tutti.length ? tutti.map((m, i) => (i && new Date(m.t * 1000).toDateString() !== new Date(tutti[i - 1].t * 1000).toDateString() ? `<div class="mino-giorno">${new Date(m.t * 1000).toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" })}</div>` : "") + minoMsg(m, i, i === tutti.length - 1)).join("")
-    : Mino.caricato ? `<div class="mino-vuoto"><span class="mino-av grande">${LOGO}</span><h3>Sono Ciky.</h3><p>Dimmi una cosa e la annoto. Chiedimi una cosa e la cerco. Oppure ragioniamo insieme: finché non me lo dici non scrivo niente.</p>
+    : Mino.caricato ? `<div class="mino-vuoto"><span class="mino-av grande">${LOGO}</span><h3>Sono Mino.</h3><p>Dimmi una cosa e la annoto. Chiedimi una cosa e la cerco. Oppure ragioniamo insieme: finché non me lo dici non scrivo niente.</p>
       <div class="mino-prop">${["Cosa devo fare oggi?", "Cosa sai di me?", "Come funzioni?"].map((p) => `<button data-prop="${esc(p)}">${esc(p)}</button>`).join("")}</div></div>` : `<div class="mino-vuoto"><span class="waiting"><i></i><i></i><i></i></span></div>`;
   c.querySelectorAll("[data-mf]").forEach((b) => b.onclick = () => MINO_CASA.fatto(b.dataset.mf, b.dataset.mw));
   c.querySelectorAll("[data-mc]").forEach((b) => b.onclick = () => MINO_CASA.cosa(b.dataset.mc, b.dataset.mw));
@@ -650,7 +650,7 @@ function minoMonta() {
   if (document.getElementById("mino")) return;
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const el = document.createElement("div"); el.id = "mino";
-  el.innerHTML = `<header><span class="mino-av">${LOGO}</span><span class="mino-chi"><b>Ciky</b><small id="minoDove"></small></span>
+  el.innerHTML = `<header><span class="mino-av">${LOGO}</span><span class="mino-chi"><b>Mino</b><small id="minoDove"></small></span>
       <button class="mino-ib mino-voce" id="minoVoce" title="Torna al nucleo: parlami o scrivimi lì">${svg("volume")}<span>Parlami</span></button>
       <button class="mino-ib" id="minoMenuB" title="Cosa so di te · cambiamo discorso">${svg("dots")}</button>
       <button class="mino-ib" id="minoX" title="Chiudi">${svg("x")}</button></header>
@@ -713,7 +713,7 @@ async function mvBenvenuto() {                            // appena aperto: il p
     m = Mino.msgs.find((x) => x.punto === Mino.oggi);
   } else m = [...Mino.msgs].reverse().find((x) => x.chi === "mino") || m;
   mvStato("riposo", m?.punto ? "Il punto di oggi" : "");
-  if (m) mvMostra(m.testo, m.proposte); else mvEl("mvLui").innerHTML = `<p>Sono Ciky. Dimmi una cosa e la annoto, chiedimi una cosa e la cerco, oppure ragioniamo insieme.</p>`;
+  if (m) mvMostra(m.testo, m.proposte); else mvEl("mvLui").innerHTML = `<p>Sono Mino. Dimmi una cosa e la annoto, chiedimi una cosa e la cerco, oppure ragioniamo insieme.</p>`;
 }
 
 function mvMostra(testo, proposte, vivo) {                 // una risposta scritta sullo schermo, coi fatti che si toccano
@@ -903,7 +903,7 @@ async function mvAvanti(g) {
   MV.suona = true;
   const audio = await f.audio;
   if (g !== MV.giro) return;
-  mvStato("parla", "Ciky"); mvEl("mvLui").textContent = f.testo;
+  mvStato("parla", "Mino"); mvEl("mvLui").textContent = f.testo;
   const poi = () => { if (g !== MV.giro) return; MV.suona = false; mvAvanti(g); };
   if (audio) {
     const url = URL.createObjectURL(audio);
@@ -922,10 +922,10 @@ function mvDopo(g) {                                       // ha finito di parla
   setTimeout(() => { if (g === MV.giro && mvAperto()) mvAscolta(true); }, 380);
 }
 
-// «ok», «va bene», «grazie»… detti a voce quando Ciky non ti aveva chiesto niente: la conversazione è finita, si chiude
+// «ok», «va bene», «grazie»… detti a voce quando Mino non ti aveva chiesto niente: la conversazione è finita, si chiude
 // la schermata senza disturbare il modello. Se l'ultima risposta era una domanda (o aveva risposte pronte) «ok» è un sì
-// e va a Ciky come sempre.
-const MV_CHIUSURA = /^(ok(ay|ei)?|va bene|va benissimo|benissimo|bene|perfetto|ottimo|d'accordo|a posto|tutto chiaro|chiaro|capito|ricevuto|basta( così)?|niente|nient'altro|no grazie|grazie|grazie mille|grazie tante|ti ringrazio|ciao|a dopo|a più tardi|buonanotte)(,? (grazie|ciao|ciky|a dopo|perfetto|va bene))*$/;
+// e va a Mino come sempre.
+const MV_CHIUSURA = /^(ok(ay|ei)?|va bene|va benissimo|benissimo|bene|perfetto|ottimo|d'accordo|a posto|tutto chiaro|chiaro|capito|ricevuto|basta( così)?|niente|nient'altro|no grazie|grazie|grazie mille|grazie tante|ti ringrazio|ciao|a dopo|a più tardi|buonanotte)(,? (grazie|ciao|mino|a dopo|perfetto|va bene))*$/;
 function mvSoloChiusura(testo) {
   const t = testo.toLowerCase().replace(/[’`]/g, "'").replace(/[.!?…]+/g, "").replace(/\s+/g, " ").trim();
   if (!MV_CHIUSURA.test(t)) return false;
@@ -969,7 +969,7 @@ async function mvManda(testo, aVoce = true) {              // aVoce: gliel'hai d
       if (g !== MV.giro) return;
       if (j.rifai) { tutto = ""; letto = 0; MV.frasi = []; MV.breve = ""; mvEl("mvLui").textContent = ""; }      // riparte: quello che non ha ancora detto non lo dice
       if (j.passo && !tutto) mvStato("pensa", j.passo);
-      if (j.testo) { tutto += j.testo; if (aVoce) taglia(false); else { mvStato("parla", "Ciky"); MV.energia = Math.min(1, MV.energia + .25); mvMostra(tutto, null, true); } }
+      if (j.testo) { tutto += j.testo; if (aVoce) taglia(false); else { mvStato("parla", "Mino"); MV.energia = Math.min(1, MV.energia + .25); mvMostra(tutto, null, true); } }
       if (j.carte) mvEl("mvCarte").innerHTML += j.carte.filter((c) => c.tipo !== "cosa").map((c) => `<span>${svg(c.tipo === "io" ? "key" : (MINO_OP[c.op] || MINO_OP.nuovo)[0])}${esc(c.tipo === "io" ? "Me lo ricordo" : (MINO_OP[c.op] || MINO_OP.nuovo)[1] + " · " + c.ws_nome)}</span>`).join("");
     });
   } catch (e) { errore = errore || e.message; }

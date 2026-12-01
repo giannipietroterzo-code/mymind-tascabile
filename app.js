@@ -161,7 +161,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.75";
+const VERSIONE = "1.76";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -428,7 +428,7 @@ function casa() {
   $("app").innerHTML = `<div class="home">
     <header class="top"><div class="brand">${LOGO}<b>MyMind</b>${versioneHtml()}</div><span id="stato" class="stato"></span><button class="ib campana" id="avvisiBtn" aria-label="Da ricordare">${svg("bell")}<i id="avvisiN"></i></button><button class="ib" id="menu">${svg("dots")}</button></header>
     <section class="hero">
-      <form class="askall" id="askall"><span class="mino-av">${LOGO}</span><input id="askq" placeholder="Di' o chiedi qualcosa a Ciky…" enterkeyhint="send" autocomplete="off"><button class="ib main" aria-label="Chiedi">${svg("up")}</button></form>
+      <form class="askall" id="askall"><span class="mino-av">${LOGO}</span><input id="askq" placeholder="Di' o chiedi qualcosa a Mino…" enterkeyhint="send" autocomplete="off"><button class="ib main" aria-label="Chiedi">${svg("up")}</button></form>
       <button class="annota" id="annota"><span class="ic">${svg("edit")}</span><span class="tx"><b>Annota al volo</b><small>Un pensiero, una misura, una foto: lo metto io al posto giusto</small></span><span class="mic" id="annotaMic">${svg("mic")}</span></button>
       <p class="in-attesa"></p>
       <div class="duo"><button id="sapereBtn">${svg("search")}Tutto su…</button><button id="diarioBtn">${svg("ws_calendario")}Diario</button></div></section>
@@ -1069,7 +1069,7 @@ function disegnaChats() {
   const sugg = isSpecial() ? ["Spiegami una cosa in due righe", "Aiutami a scrivere un messaggio", "Traduci in inglese"]
     : ["Riassumi la nota", "Cosa c'è da fare adesso?", "Annota: ", "Cerca nelle fonti…"];
   $("corpo").innerHTML = `<div class="chats">
-    <div class="welcome">${tile(ws())}<h2>${isSpecial() ? esc(ws().nome) : `Ciky, al lavoro su «${esc(ws().nome)}»`}</h2>${isSpecial() ? "" : `<p class="al-lavoro">Qui vado a fondo: leggo le fonti, ragiono a lungo e metto mano ai fatti.</p>`}
+    <div class="welcome">${tile(ws())}<h2>${isSpecial() ? esc(ws().nome) : `Mino, al lavoro su «${esc(ws().nome)}»`}</h2>${isSpecial() ? "" : `<p class="al-lavoro">Qui vado a fondo: leggo le fonti, ragiono a lungo e metto mano ai fatti.</p>`}
       <div class="sugg">${sugg.map((s) => `<button data-s="${esc(s)}">${esc(s)}</button>`).join("")}</div></div>
     ${A.chats.length ? `<div class="lab">Chat precedenti</div><div class="list">${A.chats.slice(0, 40).map((ch) => `<div class="li-r"><button class="li" data-c="${esc(ch.id)}"><span class="ic">${svg("chat")}</span><span class="in"><b>${esc((ch.title || "Chat").split("\n")[0])}</b><small>${ch.messages?.length || 0} messaggi · ${ago((ch.updated || ch.created) / 1000)}${ch.telefono ? " · dal telefono" : ""}</small></span></button><button class="li-m" data-cm="${esc(ch.id)}" aria-label="Rinomina o cancella">${svg("dots")}</button></div>`).join("")}</div>` : ""}
     ${A.cestino?.length ? `<button class="cestino" id="cestino">${svg("trash")}<span>Cestino · ${A.cestino.length} ${A.cestino.length === 1 ? "chat" : "chat"}</span><small>si riprendono entro 30 giorni</small>${svg("chev")}</button>` : ""}</div>`;
@@ -1114,7 +1114,7 @@ function msgHtml(m, i) {
   const st = m.stats, costo = st?.costo ? ` · ${st.costo < 0.01 ? "<1 cent" : fmt(st.costo * 100, 1) + " cent"}` : "";
   const tags = [m.fonti?.length || m.nota ? `${m.fonti?.length || 0} fonti${m.nota ? " + nota" : ""}` : "", m.usaWeb ? "web" : ""].filter(Boolean).join(" · ");
   return `<div class="msg b${live ? " live" : ""}" data-i="${i}">
-    <div class="who"><span class="av mino">${LOGO}</span><b title="${esc(shortName(m.model))}">Ciky</b>${tags ? `<small>${tags}</small>` : ""}</div>
+    <div class="who"><span class="av mino">${LOGO}</span><b title="${esc(shortName(m.model))}">Mino</b>${tags ? `<small>${tags}</small>` : ""}</div>
     <div class="md">${body}</div>${web ? `<div class="wsrcs">${web}</div>` : ""}${notaAutoHtml(m, i)}${m.rimandi?.length && !live ? `<div class="rimandi">${m.rimandi.map((r) => `<button data-sapere="${esc(r.x)}" style="--c:${esc(r.colore || "#999")}"><i></i><span><b>C'entra con «${esc(r.nome)}»</b>${esc(r.perche)}</span>${svg("right")}</button>`).join("")}</div>` : ""}
     ${live ? "" : `<div class="mfoot"><button data-copy="${i}">${svg("copy")}</button>${i === A.chat.messages.length - 1 ? `<button data-redo>${svg("redo")}Rigenera</button>` : ""}<span>${st?.eval_count ? `${st.prompt_eval_count ? pesoHtml(st) + " · " : ""}${kTok(st.eval_count)} scritti${costo}` : ""}${m.model ? `${st?.eval_count ? " · " : ""}${esc(shortName(m.model))}` : ""}</span></div>`}</div>`;
 }
@@ -1631,7 +1631,7 @@ const MINO_CASA = {
 };
 function minoBottone() {                                  // compare dopo lo sblocco, sparisce al blocco
   if ($("minoBtn") || !A.sec) return;
-  const b = document.createElement("button"); b.id = "minoBtn"; b.setAttribute("aria-label", "Ciky"); b.innerHTML = LOGO + "<b>Ciky</b>";
+  const b = document.createElement("button"); b.id = "minoBtn"; b.setAttribute("aria-label", "Mino"); b.innerHTML = LOGO + "<b>Mino</b>";
   document.body.appendChild(b); minoPulsante(b);
 }
 function minoVia() { if (mvAperto()) minoVoceChiudi(); $("minoParla")?.remove(); $("minoBtn")?.remove(); $("mino")?.remove(); document.body.classList.remove("mino-aperto"); Object.assign(Mino, { msgs: [], vivo: null, caricato: false }); }
@@ -1681,7 +1681,7 @@ function minoVoceApri(ascolta, testo, aVoce) {          // ascolta: parte già c
   let el = mvEl("minoParla");
   if (!el) {
     el = document.createElement("div"); el.id = "minoParla";
-    el.innerHTML = `<header><span class="mino-av">${LOGO}</span><span class="mino-chi"><b>Ciky</b><small id="mvDove"></small></span>
+    el.innerHTML = `<header><span class="mino-av">${LOGO}</span><span class="mino-chi"><b>Mino</b><small id="mvDove"></small></span>
         <button class="mino-ib mino-voce" id="mvConv" title="Tutta la conversazione, con quello che ho scritto e gli «Annulla»">${svg("chat")}<span>Conversazione</span></button>
         <button class="mino-ib mino-vel" id="mvVoce" title="Con che voce parlo: tocca per cambiare"></button>
         <button class="mino-ib mino-vel" id="mvVel" title="Quanto parlo svelto: tocca per cambiare"></button>
@@ -1768,7 +1768,7 @@ async function mvAscolta(daSolo) {
   mvStato("ascolta", "Apro il microfono…"); mvEl("mvTu").textContent = ""; mvEl("mvProp").innerHTML = "";
   mvEl("minoParla")?.setAttribute("data-pronto", "0");
   // se ascolta il dispositivo (telefono, Mac, Chrome) il Mac non serve: si parte subito. Solo per l'ascolto in casa si aspetta
-  // di sapere se il Mac ce l'ha (al massimo 1,5 s): prima si aspettava sempre, e tenendo premuto Ciky restava su «Apro il microfono…»
+  // di sapere se il Mac ce l'ha (al massimo 1,5 s): prima si aspettava sempre, e tenendo premuto Mino restava su «Apro il microfono…»
   if (NATIVO.app && NATIVO.orecchio == null) await Promise.race([NATIVO.pronto, new Promise((r) => setTimeout(r, 1500))]);     // sul telefono, svelto
   if (g !== MV.giro) return;
   const qui = () => MV.modo === "chrome" && (window.SpeechRecognition || window.webkitSpeechRecognition);
