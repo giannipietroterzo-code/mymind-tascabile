@@ -157,7 +157,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.81";
+const VERSIONE = "1.82";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -755,6 +755,15 @@ function avvisiScelti() {
 function dipingiAvvisi() {
   const el = $("avvisiN"); if (!el) return;
   const s = avvisiScelti();
+  // home: sulle schede dei workspace un pallino arancio, col numero, se lì qualcosa è in ritardo o scade oggi
+  document.querySelectorAll(".card[data-ws]").forEach((c) => {
+    const id = c.dataset.ws, rit = s.ritardo.filter((v) => v.ws === id).length, og = s.oggi.filter((v) => v.ws === id).length;
+    let p = c.querySelector(".pallino");
+    if (!rit && !og) return p?.remove();
+    if (!p) { p = document.createElement("i"); p.className = "pallino"; c.appendChild(p); }
+    p.textContent = rit + og;
+    p.title = [rit ? `${rit} in ritardo` : "", og ? `${og} per oggi` : ""].filter(Boolean).join(", ");
+  });
   // dentro un workspace il numerino conta solo le sue cose, arancio se una è in ritardo o scade oggi;
   // se lì non c'è niente ma altrove sì, resta un puntino grigio senza numero
   const qui = A.wid && !isSpecial() && $("avvisiBtn")?.closest(".ws") ? A.wid : null, f = qui ? (v) => v.ws === qui : () => true;

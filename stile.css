@@ -927,3 +927,7 @@ body.mino-aperto #minoBtn, body:has(.lock) #minoBtn { display: none; }
 .av-altri .av-t b { font-size: .94em; }
 [data-stile="tech"] .av-qui { border-radius: 8px; }
 .campana i.punto { min-width: 8px; width: 8px; height: 8px; padding: 0; top: 9px; right: 9px; }   /* niente qui, qualcosa negli altri workspace */
+/* home: pallino arancio sulla scheda di un workspace con qualcosa in ritardo o per oggi */
+.card .pallino { position: absolute; top: 12px; right: 12px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--acc); color: var(--on-acc);
+  font: 700 11.5px/20px var(--sans); font-style: normal; text-align: center; box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 22%, transparent); animation: pallinoIn .25s ease-out; }
+@keyframes pallinoIn { from { transform: scale(.4); opacity: 0; } }
