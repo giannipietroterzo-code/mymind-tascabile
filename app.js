@@ -157,7 +157,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.79";
+const VERSIONE = "1.80";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -796,11 +796,19 @@ function scorrevole(el, carta, { destra, sinistra, tocco }) {
 function mostraAvvisi(tutti) {
   const s0 = avvisiScelti();
   const quando = (d) => new Date(d + "T12:00").toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" });
+  // aperta da dentro un workspace: prima le sue cose (senza ripeterne il nome), poi quelle degli altri, un po' più in piccolo
+  const qui = A.wid && !isSpecial() ? A.wid : null;
   const riga = (v) => `<div class="av" data-id="${v.id}"><div class="av-sotto"><span class="si">${svg("ok")}Fatto</span><span class="no">Non mi serve${svg("x")}</span></div>
-    <div class="av-t"><i style="--c:${esc(v.colore || "#999")}"></i><span><b>${esc(v.testo)}</b><small>${esc(v.nome)}${v.data ? " · " + quando(v.data) : ""}</small></span></div></div>`;
+    <div class="av-t"><i style="--c:${esc(v.colore || "#999")}"></i><span><b>${esc(v.testo)}</b><small>${[v.ws === qui ? "" : esc(v.nome), v.data ? quando(v.data) : ""].filter(Boolean).join(" · ")}</small></span></div></div>`;
   const gruppo = (tit, voci, cls = "") => voci.length ? `<div class="lab ${cls}">${tit}</div>${voci.map(riga).join("")}` : "";
-  const corpo = gruppo("In ritardo", s0.ritardo, "rosso") + gruppo("Oggi", s0.oggi, "oro") + gruppo("Nei prossimi 7 giorni", s0.prossimi) + gruppo("Da fare, segnate da poco", s0.nuove)
-    + (tutti ? gruppo("Ancora aperte, senza data", s0.aperte) : "");
+  const gruppi = (f) => gruppo("In ritardo", s0.ritardo.filter(f), "rosso") + gruppo("Oggi", s0.oggi.filter(f), "oro") + gruppo("Nei prossimi 7 giorni", s0.prossimi.filter(f))
+    + gruppo("Da fare, segnate da poco", s0.nuove.filter(f)) + (tutti ? gruppo("Ancora aperte, senza data", s0.aperte.filter(f)) : "");
+  let corpo = gruppi(() => true);
+  if (qui && corpo) {
+    const w = ws(), mie = gruppi((v) => v.ws === qui), altre = gruppi((v) => v.ws !== qui);
+    corpo = `<div class="av-qui" style="--c:${esc(w.colore || "var(--ws)")}"><div class="av-tit"><i></i>Qui, in «${esc(w.nome)}»</div>${mie || `<p class="av-niente">Niente da ricordare in questo workspace.</p>`}</div>`
+      + (altre ? `<div class="av-altri"><div class="av-tit">Negli altri workspace</div>${altre}</div>` : "");
+  }
   const s = sheet(`<div class="avvisi"><h3 class="sh">${svg("bell")}Da ricordare</h3>
     ${corpo ? `<p class="av-come"><span>${svg("left")}non mi serve</span><span>fatto${svg("right")}</span></p>` : ""}
     ${corpo || '<p class="vuoto">Niente in scadenza.</p>'}
