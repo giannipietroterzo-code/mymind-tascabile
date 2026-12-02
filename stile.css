@@ -926,3 +926,4 @@ body.mino-aperto #minoBtn, body:has(.lock) #minoBtn { display: none; }
 .av-altri .av-tit { color: var(--muted); font-size: 12.5px; }
 .av-altri .av-t b { font-size: .94em; }
 [data-stile="tech"] .av-qui { border-radius: 8px; }
+.campana i.punto { min-width: 8px; width: 8px; height: 8px; padding: 0; top: 9px; right: 9px; }   /* niente qui, qualcosa negli altri workspace */

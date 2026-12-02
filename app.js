@@ -157,7 +157,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.80";
+const VERSIONE = "1.81";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -754,8 +754,13 @@ function avvisiScelti() {
 }
 function dipingiAvvisi() {
   const el = $("avvisiN"); if (!el) return;
-  const s = avvisiScelti(), n = s.n;
-  el.textContent = n || ""; el.className = n ? (s.ritardo.length || s.oggi.length ? "caldo" : "") : "vuoto";
+  const s = avvisiScelti();
+  // dentro un workspace il numerino conta solo le sue cose, arancio se una è in ritardo o scade oggi;
+  // se lì non c'è niente ma altrove sì, resta un puntino grigio senza numero
+  const qui = A.wid && !isSpecial() && $("avvisiBtn")?.closest(".ws") ? A.wid : null, f = qui ? (v) => v.ws === qui : () => true;
+  const caldo = s.ritardo.some(f) || s.oggi.some(f), n = s.ritardo.filter(f).length + s.oggi.filter(f).length + s.prossimi.filter(f).length + s.nuove.filter(f).length;
+  el.textContent = n || ""; el.className = n ? (caldo ? "caldo" : "") : qui && s.n ? "punto" : "vuoto";
+  el.parentElement.title = qui ? (n ? `Da ricordare: ${n} in «${ws().nome}»${s.n > n ? `, ${s.n - n} negli altri` : ""}` : s.n ? `Niente qui, ${s.n} negli altri workspace` : "Da ricordare") : "Da ricordare";
 }
 async function caricaAvvisi(riprova = true) {
   try { A.avvisi = await api("GET", "avvisi"); } catch { return; }
