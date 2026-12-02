@@ -157,7 +157,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.78";
+const VERSIONE = "1.79";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -931,7 +931,7 @@ async function apriWs(id, tab = "chat") {
 function schermoWs() {
   const w = ws();
   $("app").innerHTML = `<div class="wsv">
-    <div class="testa"><header class="top ws"><button class="ib" id="indietro">${svg("left")}</button>${tile(w)}<div class="tt"><b>${esc(w.nome)}</b><small id="sottoWs">${isSpecial() ? w.sotto : `${w.fonti || 0} fonti`}</small></div><button class="mchip" id="mchip"></button></header>
+    <div class="testa"><header class="top ws"><button class="ib" id="indietro">${svg("left")}</button>${tile(w)}<div class="tt"><b>${esc(w.nome)}</b><small id="sottoWs">${isSpecial() ? w.sotto : `${w.fonti || 0} fonti`}</small></div><button class="ib campana" id="avvisiBtn" aria-label="Da ricordare" title="Da ricordare">${svg("bell")}<i id="avvisiN"></i></button><button class="mchip" id="mchip"></button></header>
     ${isSpecial() ? "" : `<nav class="tabs" id="tabs">${[["chat", "Chat"], ["nota", "Nota"], ["fonti", "Fonti"]].map(([k, l]) => `<button data-t="${k}" class="${A.tab === k ? "on" : ""}">${svg(k === "chat" ? "chat" : k === "nota" ? "note" : "files")}${l}</button>`).join("")}</nav>`}</div>
     <main id="corpo"></main>
     <div id="composer"></div></div>`;
@@ -945,6 +945,8 @@ function schermoWs() {
     if (b.dataset.t === "chat" && A.tab === "chat" && A.chat && !A.busy && history.state?.v === "chat") return history.back();   // «Chat» toccato dentro una chat: torna all'elenco
     A.tab = b.dataset.t; A.notaEdit = false; $("tabs").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); disegnaTab(); });
   $("mchip").onclick = sceltaModello;
+  $("avvisiBtn").onclick = () => mostraAvvisi(true);    // la campanella c'è anche dentro un workspace, con lo stesso numerino della home
+  dipingiAvvisi();
   disegnaChip();
   disegnaTab();
 }
