@@ -42,6 +42,7 @@ function tieniPremuto(el) {
     ridisegna: () => { if (A.chat && A.tab === "chat") disegnaThread(); },
     copia: (t) => { navigator.clipboard?.writeText(t); toast("Copiato"); },
     avviso: (t, annulla) => annulla ? avvisoAnnulla(t, annulla) : toast(t),
+    modifica: (m) => { A.pins = (m.pins || []).map((p) => ({ ...p })); A.foto = []; disegnaComposer(); },
   });
 }
 // le fonti citate con @ restano nella frase: nel messaggio «@nome» diventa un'etichetta al suo posto
@@ -156,7 +157,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.77";
+const VERSIONE = "1.78";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -1197,6 +1198,7 @@ function disegnaComposer() {
   for (const id of ["pick", "scatto"]) $(id).onchange = async () => { for (const f of $(id).files) A.foto.push(await toJpeg(f)); disegnaComposer(); $("input").focus(); };
   c.querySelectorAll("[data-xp]").forEach((b) => b.onclick = () => { const testo = togliCitazione($("input").value, A.pins[+b.dataset.xp].nome); A.pins.splice(+b.dataset.xp, 1); disegnaComposer(); $("input").value = testo; autosize(); });
   c.querySelectorAll("[data-xf]").forEach((b) => b.onclick = () => { A.foto.splice(+b.dataset.xf, 1); disegnaComposer(); });
+  msgModFascetta();
   if (scritto) { autosize(); inp._specchio?.agg(); if (aFuoco) inp.focus(); }
 }
 // ---------------------------------------------------------------- @: indica una foto o un documento del workspace
@@ -1291,8 +1293,10 @@ async function invia() {
   }
   const foto = A.foto, pins = A.pins;
   A.foto = []; A.pins = [];
+  const vecchia = msgModApplica(A.chat);                // «Modifica e rimanda»: la domanda vecchia e la sua risposta escono
   const msg = { role: "user", content: text || (pins.length ? "Leggi la fonte indicata e dimmi in breve cosa contiene." : "Cosa vedi in questa immagine?"), imgs: [], t: Date.now() };
   if (pins.length) msg.pins = pins;
+  if (vecchia?.imgs?.length) msg.imgs.push(...vecchia.imgs);
   A.chat.messages.push(msg);
   $("input").value = ""; autosize();
   disegnaThread(); disegnaComposer(); scorri();

@@ -1085,7 +1085,7 @@ function msgMenu(row, cfg) {
   const ora = m.t ? new Date(m.t).toLocaleString("it-IT", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "senza orario";
   const b = (k, ic, t, extra = "") => `<button data-mm="${k}"${extra}>${svg(ic)}<span>${t}</span></button>`;
   const el = document.createElement("div"); el.className = "msgmenu"; el.setAttribute("role", "menu");
-  el.innerHTML = `<small>${tua ? "Scritto" : "Risposto"} · ${esc(ora)}</small><div class="mm-b">${b("copia", "copy", "Copia")}${b("via", "trash", tua ? "Elimina domanda" : "Elimina risposta", ' class="pericolo"')}${risp != null ? b("tutto", "trash", "Con la risposta", ' class="pericolo"') : ""}</div>`;
+  el.innerHTML = `<small>${tua ? "Scritto" : "Risposto"} · ${esc(ora)}</small><div class="mm-b">${b("copia", "copy", "Copia")}${tua && cfg.modifica ? b("modifica", "edit", "Modifica") : ""}${b("via", "trash", tua ? "Elimina domanda" : "Elimina risposta", ' class="pericolo"')}${risp != null ? b("tutto", "trash", "Con la risposta", ' class="pericolo"') : ""}</div>`;
   document.body.appendChild(el); row.classList.add("msg-scelto");
   const r = row.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight, vw = document.documentElement.clientWidth;
   const sopra = r.top - h - 8 > 60, top = sopra ? r.top - h - 8 : Math.min(r.bottom + 8, innerHeight - h - 12);
@@ -1094,6 +1094,7 @@ function msgMenu(row, cfg) {
     const k = e.target.closest("[data-mm]")?.dataset.mm; if (!k) return;
     msgMenuChiudi();
     if (k === "copia") return cfg.copia(m.content || "");
+    if (k === "modifica") return cfg.occupato(i) || cfg.occupato(risp ?? i) ? cfg.avviso("Aspetta che la risposta finisca") : msgModifica(chat, i, cfg);
     const idx = k === "tutto" ? [i, risp] : [i];
     if (idx.some((j) => cfg.occupato(j))) return cfg.avviso("Aspetta che la risposta finisca");
     const op = msgElimina(chat, idx);
@@ -1109,6 +1110,40 @@ function msgMenu(row, cfg) {
   const fuori = (e) => { if (!e.target.closest(".msgmenu")) { msgMenuChiudi(); document.removeEventListener("pointerdown", fuori, true); } };
   setTimeout(() => document.addEventListener("pointerdown", fuori, true));
   addEventListener("scroll", msgMenuChiudi, { once: true, capture: true });
+}
+// «Modifica e rimanda»: il testo della domanda torna nel riquadro di scrittura, con sopra una fascetta che dice cosa stai
+// cambiando. All'invio la vecchia domanda e la sua risposta escono (finiscono in chat.tolti come quelle eliminate) e la
+// domanda corretta riparte: se era l'ultima resta al suo posto, se era più indietro la nuova risposta arriva in fondo.
+// Le fonti indicate con @ e le foto della domanda vecchia passano alla nuova. ✕ sulla fascetta lascia tutto com'era.
+let MSG_MOD = null;                       // { id della chat, impronta della domanda e della risposta, cfg }
+function msgModifica(chat, i, cfg) {
+  const m = chat.messages[i], r = chat.messages[i + 1]?.role === "assistant" ? chat.messages[i + 1] : null;
+  MSG_MOD = { id: chat.id, chiavi: [m, r].filter(Boolean).map(msgChiave), t: m.t, ultima: !chat.messages.slice(i + 2).some((x) => x.role === "user"), cfg };
+  cfg.modifica?.(m);                      // l'app rimette nel riquadro le fonti indicate
+  const inp = document.getElementById("input");
+  if (inp) { inp.value = m.content || ""; inp.dispatchEvent(new Event("input")); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  msgModFascetta();
+}
+function msgModFascetta() {               // la ridisegnano anche le app quando rifanno il riquadro di scrittura
+  document.querySelector(".msgmod")?.remove();
+  const comp = document.getElementById("composer");
+  if (!MSG_MOD || !comp) return;
+  if (MSG_MOD.cfg.chat()?.id !== MSG_MOD.id) return;   // sei in un'altra chat: la modifica aspetta, senza fascetta
+  const ora = MSG_MOD.t ? new Date(MSG_MOD.t).toLocaleString("it-IT", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const el = document.createElement("div"); el.className = "msgmod";
+  el.innerHTML = `${svg("edit")}<div><b>Modifichi la domanda${ora ? " di " + esc(ora) : ""}</b><small>${MSG_MOD.ultima ? "Invia: la nuova domanda prende il posto della vecchia e Mino risponde di nuovo" : "Invia: vecchia domanda e risposta escono, la nuova risposta arriva in fondo alla chat"}</small></div><button aria-label="Lascia com'era" title="Lascia com'era">${svg("x")}</button>`;
+  el.querySelector("button").onclick = () => { MSG_MOD = null; el.remove(); const inp = document.getElementById("input"); if (inp) { inp.value = ""; inp.dispatchEvent(new Event("input")); } };
+  comp.parentNode.insertBefore(el, comp);
+}
+// la chiamano le app all'invio, prima di aggiungere la domanda: toglie la vecchia e la restituisce (per fonti e foto)
+function msgModApplica(chat) {
+  const mod = MSG_MOD; MSG_MOD = null; document.querySelector(".msgmod")?.remove();
+  if (!mod || !chat || chat.id !== mod.id) return null;
+  const idx = mod.chiavi.map((k) => chat.messages.findIndex((x) => msgChiave(x) === k)).filter((i) => i >= 0);
+  if (!idx.length) return null;
+  const vecchia = chat.messages[Math.min(...idx)];
+  msgElimina(chat, idx).conferma();
+  return vecchia?.role === "user" ? vecchia : null;
 }
 // un avviso con «Annulla» (5 s): lo usano Mac e telefono per i messaggi eliminati
 function avvisoAnnulla(testo, annulla) {
