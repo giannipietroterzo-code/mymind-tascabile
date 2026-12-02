@@ -33,21 +33,16 @@ const timbro = (m) => m.role === "user" && m.t ? `[${quando(m.t)}] ` : "";
 const DATA_REGOLA = " La conversazione può andare avanti per giorni: ogni messaggio dell'utente porta tra parentesi quadre quando è stato scritto. "
   + "«Oggi», «stamattina», «ieri» dentro un messaggio vanno letti rispetto alla sua data, non a quella di adesso; per sapere che giorno è ora vale solo la data qui sopra. "
   + "Non mettere date tra parentesi quadre all'inizio delle tue risposte.";
-// pressione lunga su un messaggio: ti dico quando è stato scritto
+// pressione lunga su un messaggio: quando è stato scritto, Copia, Elimina (il menu è in comune.js)
 function tieniPremuto(el) {
-  let timer = null, x = 0, y = 0;
-  const via = () => { clearTimeout(timer); timer = null; };
-  el.addEventListener("pointerdown", (e) => {
-    const row = e.target.closest(".msg[data-i]"); if (!row || !A.chat) return;
-    x = e.clientX; y = e.clientY; via();
-    timer = setTimeout(() => {
-      const m = A.chat.messages[+row.dataset.i]; if (!m) return;
-      navigator.vibrate?.(8);
-      toast(m.t ? `${m.role === "user" ? "Scritto" : "Risposto"} ${new Date(m.t).toLocaleString("it-IT", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}` : "Messaggio senza orario: è di prima che MyMind li segnasse");
-    }, 550);
+  msgPremuto(el, {
+    chat: () => A.chat,
+    occupato: (i) => A.busy && i >= A.chat.messages.length - 1,
+    salva: (chat) => salvaChat(chat),
+    ridisegna: () => { if (A.chat && A.tab === "chat") disegnaThread(); },
+    copia: (t) => { navigator.clipboard?.writeText(t); toast("Copiato"); },
+    avviso: (t, annulla) => annulla ? avvisoAnnulla(t, annulla) : toast(t),
   });
-  el.addEventListener("pointermove", (e) => { if (timer && Math.hypot(e.clientX - x, e.clientY - y) > 10) via(); });
-  for (const ev of ["pointerup", "pointercancel", "scroll"]) el.addEventListener(ev, via, true);
 }
 // le fonti citate con @ restano nella frase: nel messaggio «@nome» diventa un'etichetta al suo posto
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -161,7 +156,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.76";
+const VERSIONE = "1.77";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;

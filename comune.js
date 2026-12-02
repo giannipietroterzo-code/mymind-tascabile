@@ -1042,3 +1042,81 @@ function mvDisegna(ora) {
   });
   requestAnimationFrame(mvDisegna);
 }
+
+// ---------------------------------------------------------------- tieni premuto un messaggio: copia o elimina
+// Uguale su Mac, telefono e PC: dopo ~½ s sopra il messaggio compare una barretta con quando è stato scritto e le icone.
+// Eliminare una domanda propone anche «con la risposta». Si salva dopo 5 s: fino ad allora «Annulla» rimette tutto com'era.
+// I cancellati finiscono in chat.tolti (impronta: chi, quando, inizio), così il server non li fa ricomparire unendo versioni.
+const msgChiave = (m) => `${m.role}|${m.t || ""}|${(m.content || "").slice(0, 80)}`;   // uguale a msg_chiave in server.py
+function msgElimina(chat, idx) {
+  const via = [...new Set(idx)].filter((i) => chat.messages[i]).sort((a, b) => a - b);
+  const tolti = via.map((i) => chat.messages[i]);
+  const primaRiass = chat.riassunto ? { ...chat.riassunto } : null;
+  chat.messages = chat.messages.filter((_, i) => !via.includes(i));
+  if (chat.riassunto) {                                     // il riassunto segna «fin qui» con un indice: si sposta con loro
+    chat.riassunto.fino -= via.filter((i) => i < primaRiass.fino).length;
+    if (chat.riassunto.fino <= 0) delete chat.riassunto;
+  }
+  return {
+    conferma() { chat.tolti = [...new Set([...(chat.tolti || []), ...tolti.map(msgChiave)])].slice(-300); },
+    annulla() { via.forEach((i, k) => chat.messages.splice(i, 0, tolti[k])); if (primaRiass) chat.riassunto = primaRiass; },
+  };
+}
+function msgPremuto(contenitore, cfg) {   // cfg: { chat(), occupato(i), salva(chat), ridisegna(), copia(testo), avviso(testo, annulla) }
+  let timer = null, x = 0, y = 0;
+  const via = () => { clearTimeout(timer); timer = null; };
+  contenitore.addEventListener("pointerdown", (e) => {
+    if (e.button > 0 || e.target.closest("a, button, summary, input, textarea, .msgmenu")) return;
+    const row = e.target.closest("[data-i]"); if (!row || !cfg.chat()) return;
+    x = e.clientX; y = e.clientY; via();
+    timer = setTimeout(() => { timer = null; window.getSelection?.().removeAllRanges(); msgMenu(row, cfg); }, 520);
+  });
+  contenitore.addEventListener("pointermove", (e) => { if (timer && Math.hypot(e.clientX - x, e.clientY - y) > 10) via(); });
+  for (const ev of ["pointerup", "pointercancel", "scroll"]) contenitore.addEventListener(ev, via, true);
+  contenitore.addEventListener("contextmenu", (e) => { if (e.target.closest("[data-i]") && e.pointerType !== "mouse" && !e.target.closest("a")) e.preventDefault(); });
+}
+function msgMenuChiudi() { document.querySelector(".msgmenu")?.remove(); document.querySelectorAll(".msg-scelto").forEach((r) => r.classList.remove("msg-scelto")); }
+function msgMenu(row, cfg) {
+  msgMenuChiudi();
+  const chat = cfg.chat(), i = +row.dataset.i, m = chat.messages[i];
+  if (!m) return;
+  navigator.vibrate?.(10);
+  const tua = m.role === "user", risp = tua && chat.messages[i + 1]?.role === "assistant" ? i + 1 : null;
+  const ora = m.t ? new Date(m.t).toLocaleString("it-IT", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "senza orario";
+  const b = (k, ic, t, extra = "") => `<button data-mm="${k}"${extra}>${svg(ic)}<span>${t}</span></button>`;
+  const el = document.createElement("div"); el.className = "msgmenu"; el.setAttribute("role", "menu");
+  el.innerHTML = `<small>${tua ? "Scritto" : "Risposto"} · ${esc(ora)}</small><div class="mm-b">${b("copia", "copy", "Copia")}${b("via", "trash", tua ? "Elimina domanda" : "Elimina risposta", ' class="pericolo"')}${risp != null ? b("tutto", "trash", "Con la risposta", ' class="pericolo"') : ""}</div>`;
+  document.body.appendChild(el); row.classList.add("msg-scelto");
+  const r = row.getBoundingClientRect(), w = el.offsetWidth, h = el.offsetHeight, vw = document.documentElement.clientWidth;
+  const sopra = r.top - h - 8 > 60, top = sopra ? r.top - h - 8 : Math.min(r.bottom + 8, innerHeight - h - 12);
+  Object.assign(el.style, { top: Math.max(12, top) + "px", left: Math.max(10, Math.min(vw - w - 10, (tua ? r.right - w : r.left))) + "px" });
+  el.onclick = (e) => {
+    const k = e.target.closest("[data-mm]")?.dataset.mm; if (!k) return;
+    msgMenuChiudi();
+    if (k === "copia") return cfg.copia(m.content || "");
+    const idx = k === "tutto" ? [i, risp] : [i];
+    if (idx.some((j) => cfg.occupato(j))) return cfg.avviso("Aspetta che la risposta finisca");
+    const op = msgElimina(chat, idx);
+    cfg.ridisegna();
+    let fatto = false;
+    const salva = () => { if (fatto) return; fatto = true; op.conferma(); cfg.salva(chat); document.removeEventListener("visibilitychange", nascosta); };
+    const nascosta = () => document.hidden && salva();
+    document.addEventListener("visibilitychange", nascosta);
+    const timer = setTimeout(salva, 5000);
+    cfg.avviso(idx.length > 1 ? "Domanda e risposta eliminate" : tua ? "Domanda eliminata" : "Risposta eliminata",
+      () => { if (fatto) return; fatto = true; clearTimeout(timer); document.removeEventListener("visibilitychange", nascosta); op.annulla(); cfg.ridisegna(); });
+  };
+  const fuori = (e) => { if (!e.target.closest(".msgmenu")) { msgMenuChiudi(); document.removeEventListener("pointerdown", fuori, true); } };
+  setTimeout(() => document.addEventListener("pointerdown", fuori, true));
+  addEventListener("scroll", msgMenuChiudi, { once: true, capture: true });
+}
+// un avviso con «Annulla» (5 s): lo usano Mac e telefono per i messaggi eliminati
+function avvisoAnnulla(testo, annulla) {
+  const box = document.getElementById("toasts") || document.body;
+  const t = document.createElement("div"); t.className = "toast annulla";
+  t.innerHTML = `${svg("trash")}<span>${esc(testo)}</span>${annulla ? `<button>Annulla</button>` : ""}`;
+  box.appendChild(t);
+  const togli = () => { t.classList.add("via"); setTimeout(() => t.remove(), 300); };
+  if (annulla) t.querySelector("button").onclick = () => { annulla(); togli(); };
+  setTimeout(togli, annulla ? 5000 : 2600);
+}
