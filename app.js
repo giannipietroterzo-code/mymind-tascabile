@@ -157,7 +157,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.84";
+const VERSIONE = "1.85";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -853,7 +853,7 @@ async function apriWs(id, tab = "chat") {
   const [chats, cest] = await Promise.all([api("GET", `workspace/${id}/chats`).catch(() => []), api("GET", `workspace/${id}/chats/cestino`).catch(() => null)]);
   if (A.wid !== wid) return;
   A.cestino = cest?.voci || [];
-  A.chats = (chats || []).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  A.chats = (chats || []).map(chatVista).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   if (A.tab === "chat" && !A.chat) disegnaTab();
   if (!isSpecial()) caricaFonti();
 }
@@ -973,7 +973,7 @@ async function cestinoSheet() {
     box.querySelectorAll("[data-su]").forEach((b) => b.onclick = async () => {
       try { disegna(await api("POST", `workspace/${wid}/chats/cestino/${encodeURIComponent(b.dataset.su)}`)); } catch (e) { return toast(e.message, true); }
       const chats = await api("GET", `workspace/${wid}/chats`).catch(() => null);
-      if (chats && A.wid === wid) { A.chats = chats.sort((a, c) => (c.updated || 0) - (a.updated || 0)); if (!A.chat && A.tab === "chat") disegnaChats(); }
+      if (chats && A.wid === wid) { A.chats = chats.map(chatVista).sort((a, c) => (c.updated || 0) - (a.updated || 0)); if (!A.chat && A.tab === "chat") disegnaChats(); }
       toast("Chat ripresa");
     });
     box.querySelectorAll("[data-giu]").forEach((b) => b.onclick = async () => {
@@ -1398,11 +1398,9 @@ function salvaChat(chat, wid = A.wid) {
   Object.assign(d, { chat, wid }); daSalvare.set(chat.id, d);
   if (d.inCorso) { d.ancora = true; return; }          // ne parte uno solo per volta: quello dopo porta la versione nuova
   d.inCorso = true;
-  const copia = JSON.parse(JSON.stringify(chatConId(chat)));
-  api("PUT", `workspace/${wid}/chats/${encodeURIComponent(chat.id)}`, copia).then((r) => {
-    if (r?.rev != null) chat.rev = r.rev;
-    // il Mac aveva scritto nella stessa chat: il server rimanda l'unione delle due versioni
-    if (r?.chat) { adottaChat(chat, r.chat); if (A.chat === chat && !A.busy) disegnaThread(); }
+  chatManda(chat, (corpo) => api("POST", `workspace/${wid}/chats/${encodeURIComponent(chat.id)}/cambia`, corpo)).then((r) => {
+    // il Mac aveva scritto nella stessa chat: è arrivata anche la sua parte
+    if (r.chat && A.chat === chat && !A.busy) disegnaThread();
     if (d.prove) toast("Chat salvata sul Mac");
     d.prove = 0; d.inCorso = false;
     if (d.ancora) { d.ancora = false; salvaChat(d.chat, d.wid); } else daSalvare.delete(chat.id);
@@ -1422,7 +1420,7 @@ async function ricaricaChats() {
   const mie = new Map(A.chats.map((c) => [c.id, c]));
   const daRimandare = [];
   A.chats = srv.map((s) => {
-    const c = mie.get(s.id); if (!c) return s;
+    const c = mie.get(s.id); if (!c) return chatVista(s);
     if ((c.rev || 0) !== (s.rev || 0) || c.messages.length > (s.messages || []).length) {
       adottaChat(c, s);
       if (c.messages.length > (s.messages || []).length) daRimandare.push(c);   // qui ci sono messaggi che il Mac non ha

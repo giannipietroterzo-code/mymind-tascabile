@@ -1050,23 +1050,85 @@ function mvDisegna(ora) {
 // e per riconoscerlo quando due dispositivi scrivono nella stessa chat. Nasce qui, la prima volta che serve.
 const msgId = (m) => (m.id ||= "m" + Math.random().toString(36).slice(2, 12));
 const chatConId = (chat) => { (chat.messages || []).forEach(msgId); return chat; };
-// I cancellati finiscono in chat.tolti (i loro id), così il server non li fa ricomparire unendo versioni.
 const msgChiave = msgId;
 // Lo stesso messaggio in due versioni della chat: stesso id; per quelli di prima degli id, stesso autore e stesso testo
 // (una risposta ancora in scrittura è l'inizio di quella finita).
 const stessoMsg = (a, b) => a.id && b.id ? a.id === b.id
   : a.role === b.role && (a.content === b.content || (a.role === "assistant" && ((a.content || "").startsWith(b.content || "") || (b.content || "").startsWith(a.content || ""))));
-// Il server rimanda l'unione di due versioni: la prendo, ma tengo i miei oggetti dei messaggi che c'erano già (una
-// risposta in scrittura continua a crescere lì dentro). Quelli scritti qui e non ancora salvati restano in fondo.
+
+// ---------------------------------------------------------------- al Mac va solo quello che cambia
+// Di ogni chat tengo a mente com'era l'ultima volta che il Mac e io ci siamo parlati (SUL_MAC). Salvare vuol dire
+// confrontarla con com'è adesso e mandare la differenza: i messaggi nuovi o cambiati, gli id di quelli tolti, le voci
+// della chat che non sono più le stesse (titolo, data, riassunto…). Chi la cambia non deve ricordarsi di dire che cosa
+// ha cambiato, e due dispositivi nella stessa chat non si pestano i piedi: ognuno tocca solo i suoi messaggi.
+const SUL_MAC = new WeakMap();                                    // chat → { dati: {voce: json}, msg: Map(id → json) }
+const CHAT_FISSI = new Set(["id", "messages", "rev", "tolti"]);   // voci che non decide chi salva
+function chatFoto(chat) {
+  const dati = {};
+  for (const [k, v] of Object.entries(chat)) if (!CHAT_FISSI.has(k) && v !== undefined) dati[k] = JSON.stringify(v);
+  return { dati, msg: new Map((chat.messages || []).map((m) => [msgId(m), JSON.stringify(m)])) };
+}
+// una chat appena arrivata dal Mac: è già lì com'è
+const chatVista = (chat) => { SUL_MAC.set(chat, chatFoto(chat)); return chat; };
+function chatCambi(chat) {
+  const ora = chatFoto(chat), prima = SUL_MAC.get(chat) || { dati: {}, msg: new Map() };
+  const dati = {}, metti = [], dove = {};
+  for (const [k, v] of Object.entries(ora.dati)) if (prima.dati[k] !== v) dati[k] = JSON.parse(v);
+  for (const k of Object.keys(prima.dati)) if (!(k in ora.dati)) dati[k] = null;
+  const lista = chat.messages || [];
+  lista.forEach((m, i) => {
+    if (prima.msg.get(m.id) === ora.msg.get(m.id)) return;
+    metti.push(JSON.parse(ora.msg.get(m.id)));
+    if (prima.msg.has(m.id)) return;
+    // uno nuovo va in fondo; se dopo di lui ce n'è uno che il Mac ha già (un «Annulla»), gli va davanti
+    const dopo = lista.slice(i + 1).find((x) => prima.msg.has(x.id));
+    if (dopo) dove[m.id] = dopo.id;
+  });
+  const togli = [...prima.msg.keys()].filter((id) => !ora.msg.has(id));
+  if (SUL_MAC.has(chat) && !metti.length && !togli.length && !Object.keys(dati).length) return null;
+  return { corpo: { rev: chat.rev || 0, dati, metti, togli, prima: dove }, foto: ora };
+}
+// Manda i cambi di una chat, uno alla volta per chat. invia(corpo) → la risposta del Mac ({rev, chat?, cancellata?}).
+// → {niente: true} se non c'era niente da mandare, sennò la risposta.
+const CHAT_IN_VIAGGIO = new WeakMap();
+function chatManda(chat, invia) {
+  const p = (CHAT_IN_VIAGGIO.get(chat) || Promise.resolve()).catch(() => {}).then(async () => {
+    const c = chatCambi(chat);
+    if (!c) return { niente: true };
+    const r = (await invia(c.corpo)) || {};
+    if (r.cancellata) return r;                    // sul Mac è nel cestino, e ci resta
+    if (r.rev != null) chat.rev = r.rev;
+    SUL_MAC.set(chat, c.foto);                     // quello che ho mandato ora è sul Mac
+    if (r.chat) adottaChat(chat, r.chat);          // nel frattempo ci ha scritto un altro dispositivo: prendo anche il suo
+    return r;
+  });
+  CHAT_IN_VIAGGIO.set(chat, p);
+  return p;
+}
+// La chat com'è sul Mac entra in quella che ho in mano. Di ogni messaggio tengo il mio oggetto (una risposta in
+// scrittura continua a crescere lì dentro): se non l'avevo toccato prende il contenuto del Mac, sennò resta il mio e
+// partirà al prossimo salvataggio. Quelli che ho tolto e non ho ancora detto al Mac restano tolti; quelli scritti qui e
+// non ancora mandati restano in fondo.
 function adottaChat(loc, srv) {
-  const liberi = [...(loc.messages || [])];
-  loc.messages = (srv.messages || []).map((m) => {
+  const foto = SUL_MAC.get(loc)?.msg || new Map();
+  const liberi = [...(loc.messages || [])], miei = new Set(liberi.map((m) => m.id));
+  loc.messages = (srv.messages || []).filter((m) => !(foto.has(m.id) && !miei.has(m.id))).map((m) => {
     const i = liberi.findIndex((x) => stessoMsg(x, m));
     if (i < 0) return m;
-    const mio = liberi.splice(i, 1)[0]; mio.id ||= m.id; return mio;
+    const mio = liberi.splice(i, 1)[0];
+    if (!mio.id || foto.get(mio.id) === JSON.stringify(mio)) { for (const k of Object.keys(mio)) delete mio[k]; Object.assign(mio, m); }
+    return mio;
   }).concat(liberi);
-  loc.updated = Math.max(loc.updated || 0, srv.updated || 0); loc.rev = srv.rev;
-  if (srv.tolti) loc.tolti = srv.tolti;
+  // lo stesso per le voci della chat: quelle che non avevo cambiato io diventano quelle del Mac
+  const mieVoci = SUL_MAC.get(loc)?.dati || {};
+  for (const k of new Set([...Object.keys(srv), ...Object.keys(mieVoci)])) {
+    if (CHAT_FISSI.has(k)) continue;
+    const intatta = k in loc ? mieVoci[k] === JSON.stringify(loc[k]) : !(k in mieVoci);
+    if (!intatta) continue;
+    if (k in srv) loc[k] = srv[k]; else delete loc[k];
+  }
+  loc.rev = srv.rev;
+  SUL_MAC.set(loc, chatFoto(srv));
 }
 function msgElimina(chat, idx) {
   const via = [...new Set(idx)].filter((i) => chat.messages[i]).sort((a, b) => a - b);
@@ -1078,7 +1140,7 @@ function msgElimina(chat, idx) {
     if (chat.riassunto.fino <= 0) delete chat.riassunto;
   }
   return {
-    conferma() { chat.tolti = [...new Set([...(chat.tolti || []), ...tolti.map(msgChiave)])].slice(-300); },
+    conferma() {},                                         // niente da segnare: al salvataggio il Mac saprà che non ci sono più
     annulla() { via.forEach((i, k) => chat.messages.splice(i, 0, tolti[k])); if (primaRiass) chat.riassunto = primaRiass; },
   };
 }
@@ -1132,7 +1194,7 @@ function msgMenu(row, cfg) {
   addEventListener("scroll", msgMenuChiudi, { once: true, capture: true });
 }
 // «Modifica e rimanda»: il testo della domanda torna nel riquadro di scrittura, con sopra una fascetta che dice cosa stai
-// cambiando. All'invio la vecchia domanda e la sua risposta escono (finiscono in chat.tolti come quelle eliminate) e la
+// cambiando. All'invio la vecchia domanda e la sua risposta escono (come quelle eliminate) e la
 // domanda corretta riparte: se era l'ultima resta al suo posto, se era più indietro la nuova risposta arriva in fondo.
 // Le fonti indicate con @ e le foto della domanda vecchia passano alla nuova. ✕ sulla fascetta lascia tutto com'era.
 let MSG_MOD = null;                       // { id della chat, impronta della domanda e della risposta, cfg }
