@@ -1155,3 +1155,300 @@ function avvisoAnnulla(testo, annulla) {
   if (annulla) t.querySelector("button").onclick = () => { annulla(); togli(); };
   setTimeout(togli, annulla ? 5000 : 2600);
 }
+
+// ================================================================ piccole cose uguali ovunque
+const regOggi = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+
+// Una riga che si sposta di lato: a destra conferma, a sinistra annulla; un tocco (o un clic) senza trascinare apre.
+// Col dito e col mouse si trascina, sul trackpad si scorre con due dita. Col dito le soglie sono un po' più larghe.
+function scorrevole(el, carta, { destra, sinistra, tocco }) {
+  let x0 = null, y0 = 0, dx = 0, attivo = false, dito = false, ruota = 0, ruotaT = 0, uscita = false;
+  const soglia = () => dito ? Math.min(120, el.offsetWidth * 0.3) : Math.min(140, el.offsetWidth * 0.25);
+  const mostra = () => {
+    carta.style.transform = `translateX(${dx}px)`;
+    el.classList.toggle("verso-si", dx > 0); el.classList.toggle("verso-no", dx < 0); el.classList.toggle("oltre", Math.abs(dx) > soglia());
+  };
+  const decidi = () => {
+    carta.style.transition = "";
+    if (Math.abs(dx) > soglia()) {
+      const si = dx > 0; uscita = true; carta.style.transform = `translateX(${si ? "110%" : "-110%"})`; navigator.vibrate?.(10);
+      setTimeout(() => { el.style.height = el.offsetHeight + "px"; requestAnimationFrame(() => { el.classList.add("via"); el.style.height = "0px"; }); setTimeout(() => { el.remove(); (si ? destra : sinistra)(); }, 220); }, 160);
+    } else { dx = 0; carta.style.transform = ""; el.classList.remove("verso-si", "verso-no", "oltre"); }
+  };
+  carta.addEventListener("pointerdown", (e) => { if (uscita) return; x0 = e.clientX; y0 = e.clientY; dx = 0; attivo = false; dito = e.pointerType === "touch"; carta.style.transition = "none"; });
+  carta.addEventListener("pointermove", (e) => {
+    if (x0 === null) return;
+    const ddx = e.clientX - x0, ddy = e.clientY - y0;
+    if (!attivo) {
+      if (Math.abs(ddx) > (dito ? 12 : 8) && Math.abs(ddx) > Math.abs(ddy) * 1.3) { attivo = true; try { carta.setPointerCapture(e.pointerId); } catch {} }
+      else { if (Math.abs(ddy) > 12) x0 = null; return; }
+    }
+    dx = ddx; mostra();
+  });
+  const fine = (e) => {
+    if (x0 === null) return;
+    x0 = null;
+    if (!attivo) { carta.style.transition = ""; if (e.type === "pointerup") tocco?.(); return; }
+    decidi();
+  };
+  carta.addEventListener("pointerup", fine); carta.addEventListener("pointercancel", fine);
+  el.addEventListener("wheel", (e) => {              // due dita sul trackpad
+    if (uscita || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+    e.preventDefault(); dito = false; carta.style.transition = "none";
+    ruota -= e.deltaX; dx = Math.max(-el.offsetWidth, Math.min(el.offsetWidth, ruota)); mostra();
+    clearTimeout(ruotaT); ruotaT = setTimeout(() => { ruota = 0; decidi(); }, 160);
+  }, { passive: false });
+}
+
+// ================================================================ Da ricordare: scadenze e cose aperte lette dalle note
+// Uguale sul Mac e sul telefono: i conti, l'elenco, il numerino sulla campanella e i pallini stanno qui. Niente notifiche:
+// un foglio alla prima apertura del giorno, e la campanella per rivederli. «Fatto» lo scrive nella nota. Fatto o no, un
+// avviso chiuso non torna: lo ricorda il Mac, per tutti i dispositivi.
+// Ogni app dice solo com'è fatta lei, in Avvisi.casa:
+//   chiama(metodo, percorso, corpo)   la strada verso il server
+//   leggi(k) · scrivi(k, v)           la memoria del dispositivo; k è "nascosti" (un oggetto) o "giorno" (una data)
+//   qui()                             il workspace aperto {id, nome, colore}; null in home e nella chat libera
+//   schede                            selettore degli elementi con data-ws che prendono il pallino arancio
+//   numerino()                        l'elemento del numero sulla campanella (o null se adesso non c'è)
+//   soloQui()                         true se la campanella che si vede adesso parla del workspace aperto
+//   dataLunga                         true: «martedì 15 dicembre»; false: «mar 15 dic»
+//   libero()                          true se il foglio può aprirsi da solo
+//   mostra(tutti)                     apre il foglio: la cornice è dell'app, il contenuto è Avvisi.corpo()
+//   chiudi() · apri(ws)               chiude il foglio · apre la nota di un workspace
+//   fatto(v)                          scrive «Fatto: …» nella nota, per la strada dell'app
+const Avvisi = {
+  dati: null, casa: null,
+  // Quello che chiudi qui lo deve sapere il Mac. Finché il Mac continua a mandare un avviso che qui risulta chiuso, glielo
+  // ridico: copre anche quelli chiusi senza rete, o prima di questa versione.
+  detti: new Set(),
+  nascosti() { return this.casa.leggi("nascosti") || {}; },
+  dillo(esiti = {}) {
+    const via = this.nascosti(), voci = (this.dati?.voci || []).filter((v) => via[v.id] && !this.detti.has(v.id));
+    if (!voci.length) return;
+    voci.forEach((v) => this.detti.add(v.id));
+    this.casa.chiama("POST", "avvisi/chiudi", { voci: voci.map((v) => ({ id: v.id, ws: v.ws, testo: v.testo, data: v.data, registro: v.registro, esito: esiti[v.id] || "no" })) })
+      .catch(() => voci.forEach((v) => this.detti.delete(v.id)));
+  },
+  scelti() {
+    const a = this.dati; if (!a) return { ritardo: [], oggi: [], prossimi: [], nuove: [], aperte: [], n: 0 };
+    const via = this.nascosti(), g = (d, n) => { const x = new Date(d + "T12:00"); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+    const voci = a.voci.filter((v) => !via[v.id]);
+    const conData = voci.filter((v) => v.data).sort((x, y) => x.data.localeCompare(y.data));
+    const r = {
+      ritardo: conData.filter((v) => v.data < a.oggi && v.data >= g(a.oggi, -10)),
+      oggi: conData.filter((v) => v.data === a.oggi),
+      prossimi: conData.filter((v) => v.data > a.oggi && v.data <= g(a.oggi, 7)),
+    };
+    // senza scadenza: quelle segnate negli ultimi 7 giorni si fanno vedere da sole, le altre restano in fondo.
+    // Una cosa da fare con una data passata da più di 10 giorni non sparisce: torna tra quelle aperte.
+    const libere = voci.filter((v) => !v.data || (v.data < g(a.oggi, -10) && v.tipo !== "scadenza")), fresca = (v) => (v.vista || 0) > Date.now() / 1000 - 7 * 86400;
+    r.nuove = libere.filter(fresca); r.aperte = libere.filter((v) => !fresca(v));
+    r.n = r.ritardo.length + r.oggi.length + r.prossimi.length + r.nuove.length;
+    return r;
+  },
+  dipingi() {
+    const c = this.casa, s = this.scelti();
+    // sulle schede dei workspace un pallino arancio, col numero, se lì qualcosa è in ritardo o scade oggi
+    document.querySelectorAll(c.schede).forEach((el) => {
+      const id = el.dataset.ws, rit = s.ritardo.filter((v) => v.ws === id).length, og = s.oggi.filter((v) => v.ws === id).length;
+      let p = el.querySelector(".pallino");
+      if (!rit && !og) return p?.remove();
+      if (!p) { p = document.createElement("i"); p.className = "pallino"; el.appendChild(p); }
+      p.textContent = rit + og;
+      p.title = [rit ? `${rit} in ritardo` : "", og ? `${og} per oggi` : ""].filter(Boolean).join(", ");
+    });
+    // la campanella: se parla del workspace aperto conta solo le sue cose, arancio se una è in ritardo o scade oggi;
+    // se lì non c'è niente ma altrove sì, resta un puntino grigio senza numero
+    const el = c.numerino(); if (!el) return;
+    const qui = c.soloQui() ? c.qui() : null, f = qui ? (v) => v.ws === qui.id : () => true;
+    const caldo = s.ritardo.some(f) || s.oggi.some(f), n = s.ritardo.filter(f).length + s.oggi.filter(f).length + s.prossimi.filter(f).length + s.nuove.filter(f).length;
+    el.textContent = n || ""; el.className = n ? (caldo ? "caldo" : "") : qui && s.n ? "punto" : "vuoto";
+    el.parentElement.title = qui ? (n ? `Da ricordare: ${n} in «${qui.nome}»${s.n > n ? `, ${s.n - n} negli altri` : ""}` : s.n ? `Niente qui, ${s.n} negli altri workspace` : "Da ricordare") : "Da ricordare: scadenze e cose aperte lette dalle note";
+  },
+  async carica(apri = true) {
+    const c = this.casa;
+    try { this.dati = await c.chiama("GET", "avvisi"); } catch { return; }
+    this.dillo(); this.dipingi();
+    if (apri && this.scelti().n && c.leggi("giorno") !== this.dati.oggi && c.libero()) { c.scrivi("giorno", this.dati.oggi); c.mostra(false); }
+  },
+  // L'elenco. Aperto da dentro un workspace: prima le sue cose (senza ripeterne il nome), poi quelle degli altri, un po' più
+  // in piccolo. tutti: anche le cose aperte senza data. → HTML, "" se non c'è niente
+  corpo(tutti) {
+    const c = this.casa, s = this.scelti(), qui = c.qui();
+    const quando = (d) => new Date(d + "T12:00").toLocaleDateString("it-IT", c.dataLunga ? { weekday: "long", day: "numeric", month: "long" } : { weekday: "short", day: "numeric", month: "short" });
+    const riga = (v) => `<div class="av" data-id="${esc(v.id)}"><div class="av-sotto"><span class="si">${svg("ok")}Fatto</span><span class="no">Non mi serve${svg("x")}</span></div>
+      <div class="av-t" title="A destra: fatto · a sinistra: non mi serve · un tocco: apri la nota"><i style="--c:${esc(v.colore || "#999")}"></i><span><b>${esc(v.testo)}</b><small>${[v.ws === qui?.id ? "" : esc(v.nome), v.data ? quando(v.data) : ""].filter(Boolean).join(" · ")}</small></span></div></div>`;
+    const gruppo = (tit, voci, cls = "") => voci.length ? `<div class="lab ${cls}">${tit}</div>${voci.map(riga).join("")}` : "";
+    const gruppi = (f) => gruppo("In ritardo", s.ritardo.filter(f), "rosso") + gruppo("Oggi", s.oggi.filter(f), "oro") + gruppo("Nei prossimi 7 giorni", s.prossimi.filter(f))
+      + gruppo("Da fare, segnate da poco", s.nuove.filter(f)) + (tutti ? gruppo("Ancora aperte, senza data", s.aperte.filter(f)) : "");
+    const tutto = gruppi(() => true);
+    if (!qui || !tutto) return tutto;
+    const mie = gruppi((v) => v.ws === qui.id), altre = gruppi((v) => v.ws !== qui.id);
+    return `<div class="av-qui" style="--c:${esc(qui.colore || "var(--ws)")}"><div class="av-tit"><i></i>Qui, in «${esc(qui.nome)}»</div>${mie || `<p class="av-niente">Niente da ricordare in questo workspace.</p>`}</div>`
+      + (altre ? `<div class="av-altri"><div class="av-tit">Negli altri workspace</div>${altre}</div>` : "");
+  },
+  // Dà vita alle righe dell'elenco dentro «radice»
+  lega(radice) {
+    const c = this.casa;
+    radice.querySelectorAll(".av").forEach((el) => {
+      const v = this.dati.voci.find((x) => x.id === el.dataset.id);
+      const nascondi = (esito) => { const n = this.nascosti(); n[v.id] = Date.now(); c.scrivi("nascosti", n); this.dillo({ [v.id]: esito }); this.dipingi(); };
+      scorrevole(el, el.querySelector(".av-t"), {
+        tocco: () => { c.chiudi(); c.apri(v.ws); },
+        sinistra: () => nascondi("no"),
+        destra: () => {
+          nascondi("fatto");
+          if (v.registro) {                              // viene da un registro: «fatto» è una riga lì, non un appunto nella nota
+            c.chiama("POST", `workspace/${v.ws}/registro/voce`, { ...v.registro, data: regOggi() })
+              .then(() => { toast(`Segnato nel registro di «${v.nome}»`); this.carica(false); }, (e) => toast(e.message, true));
+          } else c.fatto(v);
+        },
+      });
+    });
+  },
+};
+
+// ================================================================ Mino a voce: parlarci, a mani libere
+// Sulla falsariga di IRIS: al centro c'è un nucleo (la costellazione di Mino) che cambia con quello che succede. Riposa e
+// respira; quando ti ascolta manda onde; quando pensa una luce corre lungo le linee, da un nodo all'altro; quando parla il
+// nodo acceso pulsa con la voce. Si va a mani libere: parli, lui risponde a voce, e il microfono si riapre da solo.
+// Regola presa da IRIS: UN GIRO ALLA VOLTA. Ogni volta che parte qualcosa di nuovo (ascolto, risposta, chiusura) il giro
+// di prima viene fermato, e non può più né parlare né scrivere sullo schermo (ogni suo passo controlla MV.giro).
+// Vale per il Mac, per il telefono e per il PC: cambia solo chi può capire le parole, e le voci in più dell'app Android.
+const MV_NAT = typeof NATIVO !== "undefined" ? NATIVO : { voci: Promise.resolve([]) };      // l'app Android (nativo.js); sul Mac non c'è
+// Chi capisce le parole, a seconda di dove gira l'app. Le strade sono sempre due: il dispositivo («chrome») o il Mac («casa»).
+// → [scritta se ascolta il dispositivo, scritta se ascolta il Mac, avviso passando al dispositivo, avviso passando al Mac]
+const mvOrecchi = () => MV_NAT.app
+  ? ["Le parole le capisce il telefono, senza rete · <u>usa il Mac</u>", "Le parole le capisce il Mac, in casa · <u>usa il telefono</u>",
+     "Il telefono: le parole compaiono mentre parli, e non escono dal telefono", "Il Mac: il microfono si apre una volta sola per frase, le parole arrivano alla fine"]
+  : window.MYMIND_MAC?.ascolto
+  ? ["Le parole le capisce Apple, sul Mac senza rete · <u>usa Whisper</u>", "Le parole le capisce Whisper, sul Mac · <u>usa Apple</u>",
+     "Apple, sul Mac: le parole compaiono mentre parli, e non escono dal Mac", "Whisper, sul Mac: le parole arrivano alla fine della frase"]
+  : ["Le parole le capisce Google (Chrome) · <u>usa il Mac</u>", "Le parole le capisce il Mac, in casa · <u>usa Chrome</u>",
+     "Chrome: le parole compaiono mentre parli, ma il microfono può riaprirsi a ogni pausa", "Il Mac: il microfono si apre una volta sola per frase, le parole arrivano alla fine"];
+const MV_VELOCITA = [1, 1.08, 1.15, 1.22, 1.3, 1.45];
+// Le voci stanno tutte sul Mac. Charon e Orus sono di Google (Chirp 3 HD, come IRIS): italiane vere, il Mac manda a Google
+// solo le frasi di Mino, con un tetto mensile in comune con IRIS (server.py, voce_google). Nicola e Sara (Kokoro) hanno il
+// timbro più naturale ma la cadenza non è da madrelingua; Paola (Piper) ha la cadenza italiana e un timbro più meccanico.
+const MV_VOCI = [
+  { id: "charon", nome: "Charon", google: true, come: "voce di Google, la stessa di IRIS: italiana vera, uomo", prova: "Ecco, questa è la voce di Charon, la stessa di IRIS. Dimmi tu se ti torna." },
+  { id: "orus", nome: "Orus", google: true, come: "voce di Google: italiana vera, uomo, più giovane", prova: "Ecco, questa è la voce di Orus. Dimmi tu se ti torna." },
+  { id: "nicola", nome: "Nicola", come: "timbro naturale, cadenza un po' straniera", prova: "Ecco, questa è la voce di Nicola. Dimmi tu se ti torna." },
+  { id: "sara", nome: "Sara", come: "timbro naturale, cadenza un po' straniera", prova: "Ecco, questa è la voce di Sara. Dimmi tu se ti torna." },
+  { id: "paola", nome: "Paola", come: "cadenza italiana, timbro più meccanico", prova: "Ecco, questa è la voce di Paola. Dimmi tu se ti torna." },
+];
+// Nell'app Android, dopo le voci del Mac vengono quelle del telefono: solo italiane, solo senza rete (nativo.js). Hanno
+// nomi tecnici («it-it-x-itd-local»): quelle scelte hanno un nome vero (VOCI_TELEFONO) e sono le sole che compaiono; se il
+// telefono non ne ha nessuna, compaiono tutte come Telefono 1, 2, 3… Tenendo premuto il nome della voce si aprono le
+// impostazioni di Android per scaricarne altre.
+const VOCI_TELEFONO = { "it-it-x-itc-local": "Marco", "it-it-x-itd-local": "Luca" };     // scelte sul Redmi il 29/11/2026
+MV_NAT.voci.then((voci) => {
+  const ci = voci.filter((v) => v.installata), scelte = ci.filter((v) => VOCI_TELEFONO[v.nome]);
+  (scelte.length ? scelte : ci).forEach((v, i) => MV_VOCI.push({ id: "tel:" + v.nome, qui: v.nome, nome: VOCI_TELEFONO[v.nome] || "Telefono " + (i + 1),
+    come: "voce del telefono, senza rete. Tieni premuto per scaricarne altre",
+    prova: `Ecco, sono ${VOCI_TELEFONO[v.nome] || "una voce del telefono"}: lavoro senza rete. Dimmi tu se ti piaccio.` }));
+  mvEl("mvVoce") && (mvEl("mvVoce").textContent = (MV_VOCI.find((v) => v.id === MV.voce) || MV_VOCI[0]).nome);
+});
+const MV = { vel: +localStorage.getItem("mino.velocita") || 1.15, giro: 0, stato: "spento", energia: 0, liscia: 0, rot: 0, onde: [], frasi: [], suona: false, finito: true, audio: null, sr: null, kokoro: null, orecchio: null, modo: localStorage.getItem("mino.orecchio") || (MV_NAT.app ? "chrome" : "casa"), mic: null, voce: localStorage.getItem("mino.voce") || "nicola", breve: "" };
+const MV_SILENZIO = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+const mvAperto = () => !!document.getElementById("minoParla")?.classList.contains("open");
+const mvEl = (id) => document.getElementById(id);
+function minoVoceApri(ascolta, testo, aVoce) {          // ascolta: parte già col microfono aperto · testo: una frase da mandare (aVoce: detta, risponde a voce)
+  let el = mvEl("minoParla");
+  if (!el) {
+    el = document.createElement("div"); el.id = "minoParla";
+    el.innerHTML = `<header><span class="mino-av">${LOGO}</span><span class="mino-chi"><b>Mino</b><small id="mvDove"></small></span>
+        <button class="mino-ib mino-voce" id="mvConv" title="Tutta la conversazione, con quello che ho scritto e gli «Annulla»">${svg("chat")}<span>Conversazione</span></button>
+        <button class="mino-ib mino-vel" id="mvVoce" title="Con che voce parlo: tocca per cambiare"></button>
+        <button class="mino-ib mino-vel" id="mvVel" title="Quanto parlo svelto: tocca per cambiare"></button>
+        <button class="mino-ib" id="mvX" title="Chiudi">${svg("x")}</button></header>
+      <div id="mvScena"><button id="mvNucleo" aria-label="Tocca per parlare, o per interrompermi"><canvas></canvas></button>
+        <b id="mvEtichetta"></b>
+        <p id="mvTu"></p><div id="mvLui" class="md"></div><div id="mvCarte"></div><div class="mino-prop" id="mvProp"></div></div>
+      <small id="mvNota"></small><button id="mvOrecchio" hidden></button>
+      <form id="mvForm"><textarea id="mvIn" rows="1" placeholder="…oppure scrivimi" enterkeyhint="send"></textarea><button class="mino-ib manda" title="Manda">${svg("up")}</button></form>`;
+    document.body.appendChild(el);
+    el.querySelector("#mvX").onclick = () => (MINO_CASA.voceChiudi || minoVoceChiudi)();
+    el.querySelector("#mvConv").onclick = () => MINO_CASA.aConversazione();
+    el.querySelector("#mvNucleo").onclick = mvTocco;
+    const vel = el.querySelector("#mvVel"), scrivi = () => { vel.textContent = String(MV.vel).replace(".", ",") + "×"; };
+    vel.onclick = () => { MV.vel = MV_VELOCITA[(MV_VELOCITA.indexOf(MV.vel) + 1) % MV_VELOCITA.length] || 1.15; localStorage.setItem("mino.velocita", MV.vel); scrivi(); toast(MV.vel <= 1 ? "Parlo con calma" : MV.vel >= 1.45 ? "Parlo molto svelto" : "Velocità " + String(MV.vel).replace(".", ",") + "×"); };
+    scrivi();
+    const voce = el.querySelector("#mvVoce"), nomeVoce = () => { voce.textContent = (MV_VOCI.find((v) => v.id === MV.voce) || MV_VOCI[0]).nome; };
+    voce.onclick = () => {                                 // cambia voce e si fa sentire subito, senza riaprire il microfono
+      const ci = MV_VOCI.filter((x) => x.id === MV.voce || !x.google || MV.google);           // le voci di Google solo se ci sono (chiave, tetto)
+      const v = ci[(ci.findIndex((x) => x.id === MV.voce) + 1) % ci.length]; MV.voce = v.id; localStorage.setItem("mino.voce", v.id); nomeVoce(); toast(v.nome + ": " + v.come);
+      if (MV.kokoro === false && !v.qui && !v.google) return;
+      mvFerma(); const g = MV.giro; MV.zitto = true; MV.finito = true; mvFrase(v.prova, g);
+    };
+    voce.oncontextmenu = (e) => {                          // tenendo premuto: le impostazioni di Android, per scaricare altre voci
+      if (!MV_NAT.Voce) return; e.preventDefault(); MV_NAT.vociImpostazioni()?.catch(() => toast("Non riesco ad aprire le impostazioni della voce"));
+    };
+    nomeVoce();
+    el.querySelector("#mvOrecchio").onclick = () => {
+      MV.modo = MV.modo === "chrome" ? "casa" : "chrome"; localStorage.setItem("mino.orecchio", MV.modo); mvOrecchio();
+      toast(mvOrecchi()[MV.modo === "chrome" ? 2 : 3]);
+    };
+    const inp = el.querySelector("#mvIn"), manda = () => { const t = inp.value.trim(); if (!t) return; inp.value = ""; inp.style.height = ""; inp.blur(); mvManda(t, false); };
+    el.querySelector("#mvForm").onsubmit = (e) => { e.preventDefault(); manda(); };
+    inp.onkeydown = (e) => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); manda(); } if (e.key === "Escape") (MINO_CASA.voceChiudi || minoVoceChiudi)(); };
+    inp.oninput = () => { inp.style.height = ""; inp.style.height = Math.min(inp.scrollHeight, 120) + "px"; };
+  }
+  const gia = el.classList.contains("open");
+  if (!gia) {
+    if (minoAperto()) minoChiudi();
+    el.classList.add("open", "appena"); setTimeout(() => el.classList.remove("appena"), 700); document.activeElement?.blur?.();
+    document.body.classList.add("mino-aperto"); MINO_CASA.voceAperta?.();
+    for (const id of ["mvTu", "mvLui", "mvCarte", "mvProp"]) mvEl(id).innerHTML = "";
+    const dove = MINO_CASA.dove(); mvEl("mvDove").textContent = dove?.nome ? "sei in " + dove.nome : "su tutto il second brain";
+    mvEl("mvNota").textContent = (window.SpeechRecognition || window.webkitSpeechRecognition || navigator.mediaDevices?.getUserMedia) ? "Tocca il nucleo per parlare, o per interrompermi." : "Su questo dispositivo non posso ascoltarti: scrivimi qui sotto.";
+    // l'audio va sbloccato dentro il tocco che ha aperto la schermata, altrimenti il telefono non lo lascia suonare dopo
+    MV.audio = MV.audio || new Audio();
+    try { MV.audio.src = MV_SILENZIO; MV.audio.play().catch(() => {}); } catch {}
+    try {
+      MV.ctx = MV.ctx || new AudioContext(); MV.ctx.resume();
+      if (!MV.an) { const fonte = MV.ctx.createMediaElementSource(MV.audio); MV.an = MV.ctx.createAnalyser(); MV.an.fftSize = 256; fonte.connect(MV.an); MV.an.connect(MV.ctx.destination); MV.onda = new Uint8Array(MV.an.fftSize); }
+    } catch {}
+    // cosa sa fare il Mac: la voce IA e l'ascolto in casa (e intanto li accende)
+    if (!MV.capacita) MV.capacita = MINO_CASA.api("GET", "mino/voce").then((r) => { MV.kokoro = !!r.disponibile; MV.orecchio = !!r.ascolto; MV.google = !!r.google; mvOrecchio(); }).catch(() => { MV.kokoro = false; MV.orecchio = false; MV.capacita = null; });
+    const cs = getComputedStyle(el); MV.acc = cs.getPropertyValue("--m-acc").trim() || "#f5c518"; MV.ink = cs.getPropertyValue("--muted").trim() || "#a9a59b";
+    mvStato("riposo", ""); mvOrecchio();
+    requestAnimationFrame(mvDisegna);
+  }
+  if (testo) return mvManda(testo, !!aVoce);
+  if (ascolta) return mvAscolta();
+  if (!gia) mvBenvenuto();
+}
+// —— L'ascolto ——  Chi capisce le parole (MV.modo, si cambia sotto il nucleo):
+// · «casa»: il microfono lo tiene la pagina e trascrive Whisper sul Mac (mvAscoltaCasa, in comune.js);
+// · «chrome»: il riconoscimento vocale che la pagina trova (mvAscoltaChrome). Nell'app Android è quello del telefono,
+//   senza rete (nativo.js); nell'app del Mac quello di Apple sul Mac (mac/main.swift); in Chrome, Google.
+// Le app partono da «chrome», il browser da «casa». Se la strada scelta manca, si prende l'altra.
+// la voce arriva in Ogg/Opus (leggera); il motore di Safari (l'app del Mac) non lo suona: allora WAV
+const MV_FORMATO = (() => { try { return new Audio().canPlayType('audio/ogg; codecs="opus"') ? "" : "wav"; } catch { return ""; } })();
+const MV_FINE_FRASE = 2200;                               // silenzio che vuol dire «ho finito»
+const MV_ATTESA = 9000;                                   // quanto aspetta che cominci a parlare (meno, se il microfono si è riaperto da solo)
+const MV_ANTICIPO = 900;                                  // dopo questa pausa la frase parte già verso il Mac
+const MV_MASSIMO = 90e3;                                  // una frase non dura più di così
+const mvPuoCasa = () => !!(MV.orecchio && MV.ctx && window.MediaRecorder && navigator.mediaDevices?.getUserMedia);
+function mvOrecchio() {                                   // chi capisce le parole: si vede e si cambia, se le strade sono due
+  const b = mvEl("mvOrecchio"); if (!b) return;
+  const chrome = !!(window.SpeechRecognition || window.webkitSpeechRecognition), casa = mvPuoCasa();
+  b.hidden = !(chrome && casa);
+  b.innerHTML = mvOrecchi()[MV.modo === "chrome" ? 0 : 1];
+}
+async function mvAscolta(daSolo) {
+  mvFerma(); const g = MV.giro;
+  mvStato("ascolta", "Apro il microfono…"); mvEl("mvTu").textContent = ""; mvEl("mvProp").innerHTML = "";
+  mvEl("minoParla")?.setAttribute("data-pronto", "0");
+  // se ascolta il dispositivo (telefono, Mac, Chrome) il Mac non serve: si parte subito. Solo per l'ascolto in casa si aspetta
+  // di sapere se il Mac ce l'ha (al massimo 1,5 s): prima si aspettava sempre, e tenendo premuto Mino restava su «Apro il microfono…»
+  if (MV_NAT.app && MV_NAT.orecchio == null) await Promise.race([MV_NAT.pronto, new Promise((r) => setTimeout(r, 1500))]);     // sul telefono, svelto
+  if (g !== MV.giro) return;
+  const qui = () => MV.modo === "chrome" && (window.SpeechRecognition || window.webkitSpeechRecognition);
+  if (!qui() && MV.orecchio == null && MV.capacita) await Promise.race([MV.capacita, new Promise((r) => setTimeout(r, 1500))]);
+  if (g !== MV.giro) return;
+  if ((MV.modo !== "chrome" || !(window.SpeechRecognition || window.webkitSpeechRecognition)) && mvPuoCasa()) return mvAscoltaCasa(daSolo, g);
+  mvAscoltaChrome(daSolo);
+}
+const mvPulito = (t) => t.replace(/\[f:[^\]]*\]/g, "").replace(/[*_`#>|]/g, "").replace(/\s+/g, " ").trim();
