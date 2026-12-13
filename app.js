@@ -157,7 +157,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.83";
+const VERSIONE = "1.84";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -1398,7 +1398,7 @@ function salvaChat(chat, wid = A.wid) {
   Object.assign(d, { chat, wid }); daSalvare.set(chat.id, d);
   if (d.inCorso) { d.ancora = true; return; }          // ne parte uno solo per volta: quello dopo porta la versione nuova
   d.inCorso = true;
-  const copia = JSON.parse(JSON.stringify(chat));
+  const copia = JSON.parse(JSON.stringify(chatConId(chat)));
   api("PUT", `workspace/${wid}/chats/${encodeURIComponent(chat.id)}`, copia).then((r) => {
     if (r?.rev != null) chat.rev = r.rev;
     // il Mac aveva scritto nella stessa chat: il server rimanda l'unione delle due versioni
@@ -1413,12 +1413,6 @@ function salvaChat(chat, wid = A.wid) {
   });
 }
 function risalvaTutto() { for (const d of daSalvare.values()) if (!d.inCorso) salvaChat(d.chat, d.wid); }
-const stessoMsg = (a, b) => a.role === b.role && (a.content === b.content || (a.role === "assistant" && ((a.content || "").startsWith(b.content || "") || (b.content || "").startsWith(a.content || ""))));
-function adottaChat(loc, srv) {
-  const liberi = [...(loc.messages || [])];     // tengo i miei oggetti: una risposta in scrittura continua a crescere lì
-  loc.messages = (srv.messages || []).map((m) => { const i = liberi.findIndex((x) => stessoMsg(x, m)); return i < 0 ? m : liberi.splice(i, 1)[0]; }).concat(liberi);
-  loc.updated = Math.max(loc.updated || 0, srv.updated || 0); loc.rev = srv.rev;
-}
 // torni sull'app dopo aver scritto dal Mac: ricarico le chat del workspace aperto
 async function ricaricaChats() {
   const wid = A.wid;

@@ -1046,8 +1046,28 @@ function mvDisegna(ora) {
 // ---------------------------------------------------------------- tieni premuto un messaggio: copia o elimina
 // Uguale su Mac, telefono e PC: dopo ~½ s sopra il messaggio compare una barretta con quando è stato scritto e le icone.
 // Eliminare una domanda propone anche «con la risposta». Si salva dopo 5 s: fino ad allora «Annulla» rimette tutto com'era.
-// I cancellati finiscono in chat.tolti (impronta: chi, quando, inizio), così il server non li fa ricomparire unendo versioni.
-const msgChiave = (m) => `${m.role}|${m.t || ""}|${(m.content || "").slice(0, 80)}`;   // uguale a msg_chiave in server.py
+// Ogni messaggio ha un id suo, che non cambia mai: il Mac lo usa per salvarlo (una riga per messaggio, conversazioni.py)
+// e per riconoscerlo quando due dispositivi scrivono nella stessa chat. Nasce qui, la prima volta che serve.
+const msgId = (m) => (m.id ||= "m" + Math.random().toString(36).slice(2, 12));
+const chatConId = (chat) => { (chat.messages || []).forEach(msgId); return chat; };
+// I cancellati finiscono in chat.tolti (i loro id), così il server non li fa ricomparire unendo versioni.
+const msgChiave = msgId;
+// Lo stesso messaggio in due versioni della chat: stesso id; per quelli di prima degli id, stesso autore e stesso testo
+// (una risposta ancora in scrittura è l'inizio di quella finita).
+const stessoMsg = (a, b) => a.id && b.id ? a.id === b.id
+  : a.role === b.role && (a.content === b.content || (a.role === "assistant" && ((a.content || "").startsWith(b.content || "") || (b.content || "").startsWith(a.content || ""))));
+// Il server rimanda l'unione di due versioni: la prendo, ma tengo i miei oggetti dei messaggi che c'erano già (una
+// risposta in scrittura continua a crescere lì dentro). Quelli scritti qui e non ancora salvati restano in fondo.
+function adottaChat(loc, srv) {
+  const liberi = [...(loc.messages || [])];
+  loc.messages = (srv.messages || []).map((m) => {
+    const i = liberi.findIndex((x) => stessoMsg(x, m));
+    if (i < 0) return m;
+    const mio = liberi.splice(i, 1)[0]; mio.id ||= m.id; return mio;
+  }).concat(liberi);
+  loc.updated = Math.max(loc.updated || 0, srv.updated || 0); loc.rev = srv.rev;
+  if (srv.tolti) loc.tolti = srv.tolti;
+}
 function msgElimina(chat, idx) {
   const via = [...new Set(idx)].filter((i) => chat.messages[i]).sort((a, b) => a - b);
   const tolti = via.map((i) => chat.messages[i]);
