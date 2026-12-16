@@ -157,7 +157,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.85";
+const VERSIONE = "1.86";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -375,7 +375,7 @@ function collegaPc() {
   });
 }
 async function entra(segreto) {
-  A.sec = segreto;
+  A.sec = segreto; ricordaSblocco();
   Tunnel.onStato = (s) => { A.statoTunnel = s; dipingiStato(); };
   await Tunnel.avvia(segreto);
   history.replaceState({ v: "home" }, "");
@@ -400,17 +400,26 @@ function dipingiStato() {
 }
 function blocca() {
   if (nuovaVersione && !daSalvare.size && !NATIVO.app) return aggiorna();   // è il momento giusto per la versione nuova, ma non con una chat da salvare
-  Tunnel.ferma(); A.sec = null; A.chat = null; A.wid = null; minoVia();
+  Tunnel.ferma(); Ricordo.dimentica(); A.sec = null; A.chat = null; A.wid = null; minoVia();
   $("sheet").className = ""; $("sheet-bg").className = ""; $("sheet").innerHTML = "";   // niente fogli aperti sopra la schermata di blocco
   blobs.forEach((u) => URL.revokeObjectURL(u)); blobs.clear();
   sblocca();
 }
-// Quanto può restare in sottofondo prima di richiedere il PIN. Sul telefono 5 minuti (lo si perde, lo si presta). Su un PC
-// la scheda finisce in sottofondo ogni volta che si guarda un'altra pagina: 4 ore se è tuo, 30 minuti se non lo è.
-const riposoMax = () => (!A.sec?.pc ? 5 : A.sec.scade ? 30 : 240) * 60e3;
+// Quanto resta sbloccata senza usarla prima di richiedere il PIN: lo scegli in menu → «Chiedi il PIN» (pref.pinMin, in
+// minuti; 0 = solo quando la blocchi tu). Vale anche se chiudi l'app o il telefono la ferma (Ricordo, in tunnel.js).
+// Un PC entrato con un codice a tempo non è tuo: lì resta mezz'ora e niente ricordo.
+const PIN_SCELTE = [[5, "Dopo 5 minuti", "Come prima: il più prudente"], [60, "Dopo un'ora", ""], [1440, "Dopo un giorno", ""],
+  [10080, "Dopo una settimana", "Basta il blocco schermo del telefono, quasi sempre"], [0, "Mai", "Solo quando premi «Blocca adesso»"]];
+const pinMin = () => A.sec?.scade ? 30 : pref.pinMin ?? (A.sec?.pc ? 240 : 10080);
+const pinNome = () => (PIN_SCELTE.find(([m]) => m === pinMin()) || [0, `Dopo ${pinMin()} minuti`])[1];
+const riposoMax = () => pinMin() ? pinMin() * 60e3 : Infinity;
+function ricordaSblocco() {
+  if (!A.sec || A.sec.scade) return Ricordo.dimentica();
+  Ricordo.ricorda(A.sec, pinMin() * 60e3).catch(() => {});
+}
 // dopo quel tempo in sottofondo l'app si richiude: chi prende il dispositivo sbloccato non trova MyMind aperto
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { A.nascosto = Date.now(); return; }
+  if (document.hidden) { A.nascosto = Date.now(); if (A.sec) Ricordo.rinnova(); return; }
   if (A.sec && A.nascosto && Date.now() - A.nascosto > riposoMax() && !A.busy) blocca();
   controllaVersione();
   risalvaTutto(); ricaricaChats();
@@ -825,17 +834,29 @@ async function diarioSheet(giorno) {
   s.querySelector(".di-giorni .on")?.scrollIntoView({ inline: "center", block: "nearest" });
   if (d.in_corso && !d.riassunto) setTimeout(() => { if (s.querySelector(".di-attesa")) diarioSheet(giorno); }, 7000);
 }
+function pinOgniSheet() {
+  const s = sheet(`<div class="pin-ogni"><h3 class="sh">${svg("lock")}Chiedi il PIN</h3>
+    <p class="pin-ogni-sotto">Quanto resta aperta MyMind senza usarla. Il tempo riparte ogni volta che la usi, e vale anche se chiudi l'app.</p>
+    ${PIN_SCELTE.map(([m, t, sotto]) => `<button class="pin-o${m === pinMin() ? " on" : ""}" data-min="${m}"><i></i><span><b>${t}</b>${sotto ? `<small>${sotto}</small>` : ""}</span></button>`).join("")}
+    <p class="pin-ogni-nota">${svg("key")}Il PIN chiude comunque la chiave: se il telefono finisce in mani altrui da spento o bloccato, senza il suo sblocco non entra nessuno.</p></div>`);
+  s.querySelectorAll("[data-min]").forEach((b) => b.onclick = () => {
+    pref.pinMin = +b.dataset.min; savePref(); ricordaSblocco(); closeSheet();
+    toast(pref.pinMin ? `PIN ${pinNome().toLowerCase()} senza usarla` : "PIN solo quando blocchi tu");
+  });
+}
 function menu() {
   const s = sheet(`<div class="menu">
     <button data-m="diario">${svg("ws_calendario")}<span><b>Diario</b><small>Cosa hai fatto e deciso, giorno per giorno</small></span></button>
     <button data-m="stile">${svg("spark")}<span><b>Stile</b><small>${STILI[pref.stile || "atelier"][0]} · ${STILI[pref.stile || "atelier"][1]}</small></span></button>
     <button data-m="tema">${svg(document.documentElement.dataset.theme === "dark" ? "sun" : "moon")}<span><b>Tema</b><small>${{ auto: "Come il telefono", light: "Chiaro", dark: "Scuro" }[pref.tema]}</small></span></button>
     ${A.sec?.scade ? "" : `<button data-m="pc">${svg("laptop")}<span><b>Collega un PC</b><small>Un codice a tempo per entrare da un computer, ovunque</small></span></button>`}
-    <button data-m="blocca">${svg("key")}<span><b>Blocca adesso</b><small>Al prossimo avvio serve il PIN</small></span></button>
+    ${A.sec?.scade ? "" : `<button data-m="ogni">${svg("lock")}<span><b>Chiedi il PIN</b><small>${pinNome()} senza usarla</small></span></button>`}
+    <button data-m="blocca">${svg("key")}<span><b>Blocca adesso</b><small>Da qui in poi serve il PIN</small></span></button>
     <button data-m="pin">${svg("edit")}<span><b>Cambia PIN</b><small>La chiave resta la stessa</small></span></button>
     <button data-m="via" class="danger">${svg("trash")}<span><b>Dimentica questo telefono</b><small>Cancella la chiave da qui. Sul Mac revocalo in Impostazioni.</small></span></button></div>`);
   s.querySelector('[data-m="tema"]').onclick = () => { pref.tema = { auto: "light", light: "dark", dark: "auto" }[pref.tema]; savePref(); applicaTema(); closeSheet(); };
   s.querySelector('[data-m="blocca"]').onclick = () => { closeSheet(); blocca(); };
+  if (s.querySelector('[data-m="ogni"]')) s.querySelector('[data-m="ogni"]').onclick = () => pinOgniSheet();
   if (s.querySelector('[data-m="pc"]')) s.querySelector('[data-m="pc"]').onclick = () => collegaPc();
   s.querySelector('[data-m="diario"]').onclick = () => diarioSheet();
   s.querySelector('[data-m="stile"]').onclick = () => { pref.stile = pref.stile === "tech" ? "atelier" : "tech"; savePref(); applicaTema(); closeSheet(); toast("Stile " + STILI[pref.stile][0]); };
@@ -1700,7 +1721,14 @@ function avvio() {
   // scorciatoia «Annota» dall'icona dell'app: si apre già sul foglio, senza PIN
   const vuoleAnnotare = new URLSearchParams(location.search).has("annota");
   if (vuoleAnnotare) history.replaceState(null, "", location.pathname);
-  if (Cassa.c()) { sblocca(); if (vuoleAnnotare && Busta.pronta()) annotaSheet(); return; }
+  if (Cassa.c()) {
+    // sbloccata da poco: si riapre senza PIN (il tempo lo decidi tu, menu → «Chiedi il PIN»)
+    Ricordo.riapri().then((sec) => {
+      if (sec && !(sec.scade && sec.scade * 1000 < Date.now())) entra(sec); else sblocca();
+      if (vuoleAnnotare && Busta.pronta()) annotaSheet();
+    });
+    return;
+  }
   nessunAbbinamento();
 }
 if ("serviceWorker" in navigator && location.protocol === "https:" && !NATIVO.app) navigator.serviceWorker.register("sw.js").catch(() => {});

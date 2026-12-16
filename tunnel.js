@@ -37,7 +37,57 @@ const Cassa = {
       throw new Error(`PIN sbagliato · restano ${10 - c.errori} tentativi`);
     }
   },
-  cancella() { localStorage.removeItem(CASSA); },
+  cancella() { localStorage.removeItem(CASSA); Ricordo.dimentica(); },
+};
+
+// ================================================================ il ricordo: sbloccato senza PIN per un po'
+// Dopo il PIN la chiave resta aperta per il tempo scelto in «Chiedi il PIN», anche se chiudi l'app o il telefono la
+// ferma. Sta chiusa con una seconda chiave AES che vive in IndexedDB come chiave «non estraibile»: il browser la usa ma
+// non la consegna a nessuno, nemmeno alla pagina. Chi copia i file dell'app non se la porta via; chi ha in mano il
+// telefono già sbloccato entra fino alla scadenza, che si sposta in avanti ogni volta che usi l'app.
+const RICORDO = "mmt.ricordo.v1";
+const Ricordo = {
+  _db() {
+    return new Promise((ok, ko) => {
+      const r = indexedDB.open("mmt-ricordo", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("k");
+      r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+    });
+  },
+  async _chiave(nuova) {
+    const db = await this._db();
+    try {
+      if (nuova) {
+        const k = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+        await new Promise((ok, ko) => { const tx = db.transaction("k", "readwrite"); tx.objectStore("k").put(k, "k"); tx.oncomplete = ok; tx.onerror = () => ko(tx.error); });
+        return k;
+      }
+      return await new Promise((ok, ko) => { const r = db.transaction("k").objectStore("k").get("k"); r.onsuccess = () => ok(r.result || null); r.onerror = () => ko(r.error); });
+    } finally { db.close(); }
+  },
+  // ms = quanto resta aperta senza usarla; 0 = finché non la blocchi tu
+  async ricorda(segreto, ms) {
+    const k = await this._chiave(true), iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, k, enc.encode(JSON.stringify(segreto))));
+    localStorage.setItem(RICORDO, JSON.stringify({ iv: b64(iv), ct: b64(ct), ms, fino: ms ? Date.now() + ms : 0 }));
+  },
+  // l'hai appena usata: la scadenza riparte da adesso
+  rinnova() {
+    try { const r = JSON.parse(localStorage.getItem(RICORDO)); if (r?.ms) { r.fino = Date.now() + r.ms; localStorage.setItem(RICORDO, JSON.stringify(r)); } } catch {}
+  },
+  async riapri() {
+    let r; try { r = JSON.parse(localStorage.getItem(RICORDO)); } catch { r = null; }
+    if (!r) return null;
+    if (r.fino && r.fino < Date.now()) { this.dimentica(); return null; }
+    try {
+      const k = await this._chiave(false); if (!k) throw 0;
+      return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(r.iv) }, k, unb64(r.ct))));
+    } catch { this.dimentica(); return null; }
+  },
+  dimentica() {
+    localStorage.removeItem(RICORDO);
+    try { indexedDB.deleteDatabase("mmt-ricordo"); } catch {}
+  },
 };
 
 // ================================================================ MQTT + cifratura
