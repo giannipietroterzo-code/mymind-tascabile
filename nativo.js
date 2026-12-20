@@ -85,22 +85,27 @@ const NATIVO = (() => {
   N.App?.addListener?.("appUrlOpen", (e) => link(e?.url));
 
   // —— condivisi: dal plugin alla cache «mmt-condiviso», come fa il service worker sul web ——
-  const prendi = async () => {
+  // Il plugin li tiene sul disco finché qui non si conferma, uno per uno: se la cache non ce la fa, restano di là e ci si riprova.
+  let presa = Promise.resolve();
+  const prendi = () => (presa = presa.then(async () => {
     const r = await N.Condivisi?.prendi().catch(() => null);
-    if (!r || (!r.testo && !r.foto?.length)) return;
-    try {
-      const c = await caches.open("mmt-condiviso");
-      await c.put("testo", new Response(r.testo || ""));
-      let n = 0;
-      for (const f of r.foto || []) {
-        const b = await fetch(C.convertFileSrc(f.percorso)).then((x) => x.blob()).catch(() => null);
-        if (b?.size) await c.put("foto-" + n++, new Response(b, { headers: { "Content-Type": f.tipo || b.type || "image/jpeg" } }));
-      }
-    } catch {}
-    N.Condivisi.pulisci().catch(() => {});
-    dispatchEvent(new Event("mmt-condiviso"));
-  };
+    for (const x of r?.condivisioni || []) {
+      try {
+        const c = await caches.open("mmt-condiviso"), qui = `condivisa-${x.id}/`, avvisi = [...(x.avvisi || [])];
+        let n = 0;
+        for (const f of x.foto || []) {
+          const b = await fetch(C.convertFileSrc(f.percorso)).then((y) => y.blob());
+          if (!b.size) { avvisi.push("Una foto è arrivata vuota."); continue; }
+          await c.put(qui + "foto-" + n++, new Response(b, { headers: { "Content-Type": f.tipo || b.type || "image/jpeg" } }));
+        }
+        await c.put(qui + "meta", new Response(JSON.stringify({ testo: x.testo || "", avvisi, t: Date.now() }), { headers: { "Content-Type": "application/json" } }));
+        await N.Condivisi.pulisci({ id: x.id });
+        dispatchEvent(new Event("mmt-condiviso"));
+      } catch { dispatchEvent(new Event("mmt-condiviso-persa")); }
+    }
+  }));
   prendi();
   N.Condivisi?.addListener?.("arrivato", prendi);
+  N.Condivisi?.addListener?.("persa", () => dispatchEvent(new Event("mmt-condiviso-persa")));      // non c'era posto nemmeno sul disco
   return N;
 })();

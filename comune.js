@@ -1,7 +1,7 @@
 // MyMind · il codice in comune fra la pagina del Mac (web/) e l'app del telefono (tascabile/): Mino, la memoria a
 // fatti, i registri, il testo delle risposte. UN file solo: il Mac lo prende da qui (server.py lo serve come /comune.js),
 // il telefono lo pubblica con sé. Solo dichiarazioni di funzioni: lo stato e le costanti stanno in app.js, che lo
-// carica dopo. Quello che cambia fra Mac e telefono (toast, minoVoceApri, mvAscolta…) resta nei due app.js.
+// carica dopo. Quello che cambia fra Mac e telefono (minoVoceApri, mvAscolta…) resta nei due app.js.
 "use strict";
 
 // separatore quando cambia giorno, come su WhatsApp: solo tra messaggi che hanno l'orario (quelli vecchi non ce l'hanno)
@@ -272,6 +272,130 @@ function lineDiff(a, b) {
   while (j < m) out.push(`<span class="diff-add">${esc(B[j++]) || " "}</span>`);
   return out.join("");
 }
+
+// ---------------------------------------------------------------- finestre e fogli da tastiera e per chi ascolta lo schermo
+// Una finestra ha un ruolo e un nome, prende il fuoco quando si apre, Tab gira al suo interno, e quando si chiude il fuoco
+// torna dov'era. Ridisegnarla (un passo dopo l'altro) non conta come aprirla di nuovo.
+const Finestra = {
+  pila: [],
+  apri(el) {
+    let v = this.pila.find((x) => x.el === el);
+    if (!v) { v = { el, da: document.activeElement }; this.pila.push(v); }
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.tabIndex = -1;
+    const tit = el.querySelector("h1, h2, h3, .ask");
+    if (tit) { tit.id ||= "fin" + Math.random().toString(36).slice(2, 8); el.setAttribute("aria-labelledby", tit.id); } else el.removeAttribute("aria-labelledby");
+    el.querySelectorAll("[data-close]:not([aria-label])").forEach((b) => { if (!b.textContent.trim()) b.setAttribute("aria-label", "Chiudi"); });
+    setTimeout(() => { if (this.pila.includes(v) && !el.contains(document.activeElement)) el.focus({ preventScroll: true }); }, 30);      // il contenitore, non un campo: sul telefono non salta su la tastiera
+  },
+  chiudi(el) {
+    const i = this.pila.findIndex((x) => x.el === el); if (i < 0) return;
+    const [v] = this.pila.splice(i, 1);
+    if ((el.contains(document.activeElement) || document.activeElement === document.body) && v.da?.isConnected) v.da.focus({ preventScroll: true });
+  },
+};
+document.addEventListener("keydown", (e) => {
+  const v = Finestra.pila[Finestra.pila.length - 1];
+  if (e.key !== "Tab" || !v) return;
+  const f = [...v.el.querySelectorAll("a[href], button, input, select, textarea, [tabindex='0'], summary")].filter((x) => !x.disabled && x.getClientRects().length);
+  if (!f.length) return e.preventDefault();
+  const dove = f.indexOf(document.activeElement);
+  if (e.shiftKey ? dove <= 0 : dove === f.length - 1 || dove < 0) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+});
+
+// ---------------------------------------------------------------- la nota mentre la scrivi: bozze e conflitti
+// Quello che scrivi è una bozza del suo workspace: cambiare pagina o workspace, o chiudere l'app, non la butta. Con lei si
+// tiene il testo da cui eri partito (base) e la sua revisione. Salvando, se intanto la nota è cambiata il Mac non scrive
+// sopra: torna la sua versione, e decidi tu guardando le differenze.
+// L'app dice in Bozze.casa: salva(wid, corpo), rileggi(wid), tieni(wid, bozza o null) e prendi(wid) (dove si conserva).
+const Bozze = {
+  casa: null, voci: {}, _t: {},
+  di(wid) { return this.voci[wid] || null; },
+  aperta(wid) { return !!this.voci[wid]?.aperta; },
+  sporca(wid) { const b = this.voci[wid]; return !!b && b.testo !== b.base; },
+  apri(wid, n) {
+    let b = this.voci[wid];
+    if (!b || b.testo === b.base) b = this.voci[wid] = { base: n.testo, rev: n.rev, testo: n.testo };
+    b.aperta = true; return b;
+  },
+  // una riscrittura proposta (il modello, un'unione): diventa la bozza, con la versione a cui risponde
+  metti(wid, testo, n) { this.voci[wid] = { base: n.testo, rev: n.rev, testo, t: Date.now(), aperta: true }; this.tieni(wid, 0); },
+  scrivi(wid, testo) { const b = this.voci[wid]; if (!b) return; b.testo = testo; b.t = Date.now(); this.tieni(wid, 400); },
+  tieni(wid, fra) {
+    clearTimeout(this._t[wid]);
+    const fai = () => { const b = this.voci[wid]; this.casa.tieni(wid, b && b.testo !== b.base ? { base: b.base, rev: b.rev, testo: b.testo, t: b.t } : null); };
+    if (fra) this._t[wid] = setTimeout(fai, fra); else fai();
+  },
+  async riprendi(wid) {
+    if (this.voci[wid]) return this.voci[wid];
+    const b = await this.casa.prendi(wid);
+    if (b && !this.voci[wid] && typeof b.testo === "string") this.voci[wid] = { ...b, aperta: false };
+    return this.voci[wid] || null;
+  },
+  chiudi(wid) { delete this.voci[wid]; this.tieni(wid, 0); },
+  // → { ok: la nota com'è adesso } · { conflitto: la nota sul Mac } · null se sta già salvando. Se non riesce lancia, e la bozza resta.
+  async salva(wid) {
+    const b = this.voci[wid]; if (!b || b.inCorso) return null;
+    b.inCorso = true;
+    try {
+      if (!b.rev) { const n = await this.casa.rileggi(wid); if (n.testo !== b.base) return { conflitto: n }; }      // un Mac non ancora aggiornato
+      const r = await this.casa.salva(wid, { testo: b.testo, rev: b.rev });
+      if (this.voci[wid] === b) this.chiudi(wid);
+      return { ok: r };
+    } catch (e) {
+      if (e.st === 409 && e.dati?.testo !== undefined) return { conflitto: e.dati };
+      throw e;
+    } finally { b.inCorso = false; }
+  },
+};
+// Tre versioni della nota in una: da «base» sono partite «mia» e «sua». Riga per riga: quello che uno ha aggiunto entra,
+// quello che uno ha tolto esce. Dove hanno cambiato la stessa riga restano tutte e due, una sotto l'altra (doppie: quante).
+function unisciNota(base, mia, sua) {
+  const B = base.split("\n"), n = B.length;
+  const passi = (testo) => {
+    const T = testo.split("\n"), m = T.length, L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = B[i] === T[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const via = new Set(), messe = Array.from({ length: n + 1 }, () => []);
+    let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && B[i] === T[j]) { i++; j++; }
+      else if (i < n && (j >= m || L[i + 1][j] >= L[i][j + 1])) via.add(i++);
+      else messe[i].push(T[j++]);
+    }
+    return { via, messe };
+  };
+  const io = passi(mia), lui = passi(sua), fuori = [], piatta = (r) => r.trim().replace(/^[-*+•]\s+/, "").toLowerCase();
+  let doppie = 0;
+  for (let g = 0; g <= n; g++) {
+    const gia = new Set(io.messe[g].map(piatta)), altre = lui.messe[g].filter((r) => !piatta(r) || !gia.has(piatta(r)));
+    if (g && io.via.has(g - 1) && lui.via.has(g - 1) && io.messe[g].some(piatta) && altre.some(piatta)) doppie++;
+    fuori.push(...io.messe[g], ...altre);
+    if (g < n && !io.via.has(g) && !lui.via.has(g)) fuori.push(B[g]);
+  }
+  return { testo: fuori.join("\n").replace(/\n{3,}/g, "\n\n"), doppie };
+}
+// La finestra del conflitto, uguale nelle due app. cfg: mostra(html) → elemento, chiudi(), salva(testo), scarta()
+function notaConflitto(b, sua, cfg) {
+  const unita = unisciNota(b.base, b.testo, sua.testo), testi = { unita: unita.testo, mia: b.testo, sua: sua.testo };
+  let quale = "unita";
+  const dice = {
+    unita: unita.doppie ? `Le tue righe e quelle arrivate. In ${unita.doppie === 1 ? "un punto" : unita.doppie + " punti"} avete cambiato la stessa riga: le trovi una sotto l'altra, da sistemare.` : "Le tue righe e quelle arrivate, insieme.",
+    mia: "Solo la tua. Le righe in rosso, arrivate nel frattempo, escono dalla nota (restano tra le Versioni).",
+    sua: "Solo quella che c'è adesso sul Mac. Le righe in rosso sono le tue, e vanno perse.",
+  };
+  const disegna = () => {
+    const el = cfg.mostra(`<div class="cf-testa"><h2 id="cfTit">La nota è cambiata mentre scrivevi</h2><p>Non ho toccato niente: scegli cosa tenere.</p></div>
+      <div class="cf-scelte" role="radiogroup" aria-labelledby="cfTit">${[["unita", "Tutte e due"], ["mia", "La mia"], ["sua", "Quella del Mac"]].map(([k, t]) => `<button role="radio" aria-checked="${k === quale}" data-cf="${k}">${t}</button>`).join("")}</div>
+      <p class="cf-dice">${dice[quale]}</p>
+      <div class="cf-diff" tabindex="0" aria-label="Differenze">${quale === "sua" ? lineDiff(b.testo, sua.testo) : lineDiff(sua.testo, testi[quale])}</div>
+      <div class="cf-piede"><button class="btn" data-cf-no>Continua a scrivere</button><button class="btn primary" data-cf-si>${svg("ok")}${quale === "sua" ? "Tieni quella del Mac" : "Salva così"}</button></div>`);
+    el.querySelectorAll("[data-cf]").forEach((x) => x.onclick = () => { quale = x.dataset.cf; disegna(); });
+    el.querySelector("[data-cf-no]").onclick = () => cfg.chiudi();
+    el.querySelector("[data-cf-si]").onclick = () => { cfg.chiudi(); quale === "sua" ? cfg.scarta() : cfg.salva(testi[quale]); };
+    el.querySelector(`[data-cf="${quale}"]`).focus({ preventScroll: true });
+  };
+  disegna();
+}
+const bozzaAvviso = (b) => `<div class="bozza-avviso">${svg("edit")}<span><b>Hai una bozza non salvata</b><small>${b.t ? "di " + ago(b.t / 1000) : ""}</small></span><button class="btn sm" data-bz="via">Scarta</button><button class="btn sm primary" data-bz="su">Riprendi</button></div>`;
 
 function regBarre(s) {
   let dati;
@@ -1063,6 +1187,7 @@ const stessoMsg = (a, b) => a.id && b.id ? a.id === b.id
 // ha cambiato, e due dispositivi nella stessa chat non si pestano i piedi: ognuno tocca solo i suoi messaggi.
 const SUL_MAC = new WeakMap();                                    // chat → { dati: {voce: json}, msg: Map(id → json) }
 const CHAT_FISSI = new Set(["id", "messages", "rev", "tolti"]);   // voci che non decide chi salva
+const RIMESSI = new Set();                                        // messaggi cancellati e poi rivoluti (un «Annulla»)
 function chatFoto(chat) {
   const dati = {};
   for (const [k, v] of Object.entries(chat)) if (!CHAT_FISSI.has(k) && v !== undefined) dati[k] = JSON.stringify(v);
@@ -1084,9 +1209,11 @@ function chatCambi(chat) {
     const dopo = lista.slice(i + 1).find((x) => prima.msg.has(x.id));
     if (dopo) dove[m.id] = dopo.id;
   });
+  // un messaggio già cancellato torna solo se qualcuno l'ha voluto (RIMESSI): il Mac gli altri li ignora
+  const rimetti = metti.filter((m) => RIMESSI.has(m.id)).map((m) => m.id);
   const togli = [...prima.msg.keys()].filter((id) => !ora.msg.has(id));
   if (SUL_MAC.has(chat) && !metti.length && !togli.length && !Object.keys(dati).length) return null;
-  return { corpo: { rev: chat.rev || 0, dati, metti, togli, prima: dove }, foto: ora };
+  return { corpo: { rev: chat.rev || 0, dati, metti, togli, prima: dove, ...(rimetti.length ? { rimetti } : {}) }, foto: ora };
 }
 // Manda i cambi di una chat, uno alla volta per chat. invia(corpo) → la risposta del Mac ({rev, chat?, cancellata?}).
 // → {niente: true} se non c'era niente da mandare, sennò la risposta.
@@ -1099,26 +1226,37 @@ function chatManda(chat, invia) {
     if (r.cancellata) return r;                    // sul Mac è nel cestino, e ci resta
     if (r.rev != null) chat.rev = r.rev;
     SUL_MAC.set(chat, c.foto);                     // quello che ho mandato ora è sul Mac
+    (c.corpo.rimetti || []).forEach((id) => RIMESSI.delete(id));
     if (r.chat) adottaChat(chat, r.chat);          // nel frattempo ci ha scritto un altro dispositivo: prendo anche il suo
     return r;
   });
   CHAT_IN_VIAGGIO.set(chat, p);
   return p;
 }
-// La chat com'è sul Mac entra in quella che ho in mano. Di ogni messaggio tengo il mio oggetto (una risposta in
-// scrittura continua a crescere lì dentro): se non l'avevo toccato prende il contenuto del Mac, sennò resta il mio e
-// partirà al prossimo salvataggio. Quelli che ho tolto e non ho ancora detto al Mac restano tolti; quelli scritti qui e
-// non ancora mandati restano in fondo.
+// La chat com'è sul Mac entra in quella che ho in mano. Si confrontano tre cose: com'era l'ultima volta (SUL_MAC), com'è
+// qui, com'è là. Di ogni messaggio tengo il mio oggetto (una risposta in scrittura continua a crescere lì dentro).
+//   c'è di qua e di là    se non l'avevo toccato prende il contenuto del Mac, sennò resta il mio e parte al prossimo salvataggio
+//   solo là               nuovo: entra. Ma se c'era l'ultima volta, l'ho tolto io e non l'ho ancora detto: resta tolto
+//   solo qui              mai stato sul Mac: è nuovo, resta in fondo. C'era l'ultima volta: l'ha cancellato un altro, ed esce;
+//                         resta soltanto se qui il suo testo era andato avanti (una risposta ancora in arrivo): perderlo sarebbe peggio
 function adottaChat(loc, srv) {
   const foto = SUL_MAC.get(loc)?.msg || new Map();
-  const liberi = [...(loc.messages || [])], miei = new Set(liberi.map((m) => m.id));
+  const prima = [...(loc.messages || [])], liberi = [...prima], miei = new Set(liberi.map((m) => m.id));
   loc.messages = (srv.messages || []).filter((m) => !(foto.has(m.id) && !miei.has(m.id))).map((m) => {
     const i = liberi.findIndex((x) => stessoMsg(x, m));
     if (i < 0) return m;
     const mio = liberi.splice(i, 1)[0];
     if (!mio.id || foto.get(mio.id) === JSON.stringify(mio)) { for (const k of Object.keys(mio)) delete mio[k]; Object.assign(mio, m); }
     return mio;
-  }).concat(liberi);
+  });
+  for (const m of liberi) {
+    const era = foto.get(m.id);
+    if (!era) { loc.messages.push(m); continue; }
+    if (JSON.parse(era).content === m.content) continue;
+    RIMESSI.add(m.id);
+    const sopra = prima.slice(0, prima.indexOf(m)).reverse().find((x) => loc.messages.includes(x));
+    loc.messages.splice(sopra ? loc.messages.indexOf(sopra) + 1 : 0, 0, m);
+  }
   // lo stesso per le voci della chat: quelle che non avevo cambiato io diventano quelle del Mac
   const mieVoci = SUL_MAC.get(loc)?.dati || {};
   for (const k of new Set([...Object.keys(srv), ...Object.keys(mieVoci)])) {
@@ -1130,6 +1268,70 @@ function adottaChat(loc, srv) {
   loc.rev = srv.rev;
   SUL_MAC.set(loc, chatFoto(srv));
 }
+
+// ---------------------------------------------------------------- i salvataggi delle chat, per tutte e due le app
+// Un salvataggio appartiene al workspace e alla chat in cui è nato: cambiare workspace, chiudere la chat o perdere il Mac
+// non lo sposta e non lo cancella. Resta in elenco finché il Mac non conferma; se non riesce si riprova da solo, sempre
+// più di rado, e intanto l'app lo mostra («Da salvare», «Riprova»).
+// L'app dice in Salvataggi.casa: invia(wid, id, corpo), attesa (ms prima di partire: raggruppa i cambi vicini),
+// arrivata(chat, wid, risposta) e stato(come) per ridisegnare il segnalino.
+const Salvataggi = {
+  casa: null, voci: new Map(),                                    // "wid/chat" → { chat, wid, prove, timer, inCorso, ancora }
+  chiave: (wid, id) => wid + "/" + id,
+  salva(chat, wid, subito) {
+    const k = this.chiave(wid, chat.id), d = this.voci.get(k) || { prove: 0 };
+    Object.assign(d, { chat, wid }); this.voci.set(k, d);
+    if (d.inCorso) { d.ancora = true; return; }                   // uno solo per volta: quello dopo porta la versione nuova
+    clearTimeout(d.timer);
+    if (subito || !this.casa.attesa) this.manda(d); else d.timer = setTimeout(() => this.manda(d), this.casa.attesa);
+    this.segna();
+  },
+  async manda(d) {
+    clearTimeout(d.timer); d.inCorso = true; d.ancora = false; this.segna();
+    const k = this.chiave(d.wid, d.chat.id);
+    try {
+      const r = await chatManda(d.chat, (corpo) => this.casa.invia(d.wid, d.chat.id, corpo));
+      const guarita = d.prove; d.prove = 0; d.inCorso = false;
+      if (d.ancora) this.salva(d.chat, d.wid); else if (this.voci.get(k) === d) this.voci.delete(k);
+      this.casa.arrivata?.(d.chat, d.wid, r, guarita);
+    } catch (e) {
+      d.inCorso = false; d.prove++; d.perche = e.message;
+      if (this.voci.get(k) !== d) return;                         // intanto la chat è stata cancellata
+      d.timer = setTimeout(() => this.manda(d), Math.min(60e3, 5e3 * 2 ** (d.prove - 1)));
+      if (d.prove === 1) this.casa.fallita?.(d.chat, d.wid, e);
+    } finally { this.segna(); }
+  },
+  riprova() { for (const d of this.voci.values()) if (!d.inCorso) this.manda(d); },
+  // prima di cancellare una chat: quello che aveva in sospeso arriva al Mac (così nel cestino ci va intera), poi non se ne parla più
+  async completa(wid, id) {
+    const k = this.chiave(wid, id), d = this.voci.get(k); if (!d) return;
+    clearTimeout(d.timer);
+    try { await chatManda(d.chat, (corpo) => this.casa.invia(wid, id, corpo)); } catch (e) { this.salva(d.chat, wid); throw e; }
+    if (this.voci.get(k) === d) this.voci.delete(k);
+    this.segna();
+  },
+  // com'è messa una chat, o tutte: "" niente da dire · "attesa" · "corso" · "errore"
+  stato(wid, id) {
+    const v = [...this.voci.values()].filter((d) => wid === undefined || (d.wid === wid && (id === undefined || d.chat.id === id)));
+    return v.some((d) => d.prove) ? "errore" : v.some((d) => d.inCorso) ? "corso" : v.length ? "attesa" : "";
+  },
+  segna() { this.casa.stato?.(); },
+  // L'elenco letto dal Mac, unito a quello che c'è qui: le chat che ho in mano restano gli stessi oggetti, quelle con
+  // un salvataggio in sospeso pure se nel frattempo ero altrove, e quelle nate qui e non ancora arrivate non spariscono.
+  unisci(wid, srv, mie = []) {
+    const qui = new Map(mie.map((c) => [c.id, c])), mosse = [];
+    for (const d of this.voci.values()) if (d.wid === wid) qui.set(d.chat.id, d.chat);
+    const out = srv.map((s) => {
+      const c = qui.get(s.id); if (!c) return chatVista(s);
+      qui.delete(s.id);
+      if ((c.rev || 0) !== (s.rev || 0) || c.messages.length !== (s.messages || []).length) { adottaChat(c, s); mosse.push(c); }
+      return c;
+    });
+    for (const c of qui.values()) if (this.voci.has(this.chiave(wid, c.id)) && !SUL_MAC.has(c)) out.unshift(c);
+    for (const c of mosse) if (!this.voci.has(this.chiave(wid, c.id)) && chatCambi(c)) this.salva(c, wid);
+    return out;
+  },
+};
 function msgElimina(chat, idx) {
   const via = [...new Set(idx)].filter((i) => chat.messages[i]).sort((a, b) => a - b);
   const tolti = via.map((i) => chat.messages[i]);
@@ -1141,7 +1343,7 @@ function msgElimina(chat, idx) {
   }
   return {
     conferma() {},                                         // niente da segnare: al salvataggio il Mac saprà che non ci sono più
-    annulla() { via.forEach((i, k) => chat.messages.splice(i, 0, tolti[k])); if (primaRiass) chat.riassunto = primaRiass; },
+    annulla() { via.forEach((i, k) => { chat.messages.splice(i, 0, tolti[k]); RIMESSI.add(msgId(tolti[k])); }); if (primaRiass) chat.riassunto = primaRiass; },
   };
 }
 function msgPremuto(contenitore, cfg) {   // cfg: { chat(), occupato(i), salva(chat), ridisegna(), copia(testo), avviso(testo, annulla) }
@@ -1227,16 +1429,55 @@ function msgModApplica(chat) {
   msgElimina(chat, idx).conferma();
   return vecchia?.role === "user" ? vecchia : null;
 }
-// un avviso con «Annulla» (5 s): lo usano Mac e telefono per i messaggi eliminati
-function avvisoAnnulla(testo, annulla) {
-  const box = document.getElementById("toasts") || document.body;
-  const t = document.createElement("div"); t.className = "toast annulla";
-  t.innerHTML = `${svg("trash")}<span>${esc(testo)}</span>${annulla ? `<button>Annulla</button>` : ""}`;
-  box.appendChild(t);
-  const togli = () => { t.classList.add("via"); setTimeout(() => t.remove(), 300); };
-  if (annulla) t.querySelector("button").onclick = () => { annulla(); togli(); };
-  setTimeout(togli, annulla ? 5000 : 2600);
+// ---------------------------------------------------------------- gli avvisi che passano (Mac e telefono)
+// Quattro specie, che si riconoscono a colpo d'occhio: una notizia (passa da sola) · un lavoro in corso (gira, e resta finché
+// non arriva il suo esito, che prende il suo posto) · una scelta che tocca a te (bordo d'accento e un bottone) · un errore (rosso,
+// resta di più e si chiude col dito). Quello che deve restare finché non è risolto non sta qui: sta nelle righe fisse delle pagine.
+// cosa: il nome di quello di cui si parla: un avviso con lo stesso nome prende il posto di prima, invece di mettersi in fila.
+// Lo stesso testo due volte è un avviso solo, col numero. Mai più di due insieme, e mai sopra testata, comandi o titolo di un foglio.
+const AVVISI_VIVI = [];
+let avvisiGuarda = null;
+function toast(msg, bad, { cosa, lavoro, scelta, icona, dura } = {}) {
+  const box = document.getElementById("toasts"); if (!box) return;
+  const specie = bad ? "bad" : lavoro ? "lavoro" : scelta ? "scelta" : "";
+  let v = cosa ? AVVISI_VIVI.find((x) => x.cosa === cosa) : scelta ? null : AVVISI_VIVI.find((x) => x.msg === msg && x.specie === specie && !x.cosa);
+  const n = v && !cosa ? v.n + 1 : 1;
+  if (!v) {
+    v = { el: document.createElement("div") }; AVVISI_VIVI.push(v); box.appendChild(v.el);
+    const troppi = AVVISI_VIVI.filter((x) => !x.lavoro && !x.scelta);         // un «Annulla» o un lavoro in corso non si tolgono per fare posto
+    if (AVVISI_VIVI.length > 2 && troppi.length > 1) avvisoVia(troppi.find((x) => x !== v && x.specie !== "bad") || troppi[0]);
+  }
+  clearTimeout(v.orologio); Object.assign(v, { msg, cosa, specie, lavoro, scelta, n });
+  v.el.className = "toast " + specie;
+  if (bad) v.el.setAttribute("role", "alert"); else v.el.removeAttribute("role");
+  v.el.innerHTML = (lavoro ? '<i class="gira"></i>' : svg(icona || (bad ? "x" : scelta ? "right" : "ok"))) + `<span>${esc(msg)}</span>` + (n > 1 ? `<em aria-label="${n} volte">×${n}</em>` : "")
+    + (scelta ? `<button>${esc(scelta.nome)}</button>` : "");
+  if (scelta) v.el.querySelector("button").onclick = () => { avvisoVia(v); scelta.fai(); };
+  v.el.onclick = bad ? () => avvisoVia(v) : null;
+  v.orologio = setTimeout(() => avvisoVia(v), dura || (lavoro ? 180e3 : bad || scelta ? 8000 : 2800));      // un lavoro senza esito non gira per sempre
+  avvisiPosto();
+  avvisiGuarda ||= setInterval(() => { if (AVVISI_VIVI.length) return avvisiPosto(); clearInterval(avvisiGuarda); avvisiGuarda = null; }, 250);
 }
+function avvisoVia(v) {
+  const i = AVVISI_VIVI.indexOf(v); if (i < 0) return;
+  AVVISI_VIVI.splice(i, 1); clearTimeout(v.orologio); v.el.classList.add("via"); setTimeout(() => v.el.remove(), 300);
+}
+// Dove stanno: sopra i comandi in fondo alla pagina; con un foglio o una finestra aperti, nella striscia scura fuori dal foglio.
+function avvisiPosto() {
+  const box = document.getElementById("toasts"), alto = window.innerHeight; if (!box) return;
+  const si = (e) => { const r = e.getBoundingClientRect(); return r.height > 4 && r.top < alto - 4 && getComputedStyle(e).visibility !== "hidden" && getComputedStyle(e).display !== "none" ? r : null; };
+  const foglio = [...document.querySelectorAll("#sheet.open:not(.full), .modal-bg.open .modal, .confirm-layer .confirm")].map(si).filter(Boolean).pop();
+  let giu = 20, su = null;
+  if (foglio) {                                           // nella striscia libera più alta, sopra o sotto
+    const h = (box.lastElementChild?.offsetHeight || 42) + 2, sopra = foglio.top, sotto = alto - foglio.bottom;
+    if (sopra >= h && sopra >= sotto) giu = alto - sopra + Math.min(8, (sopra - h) / 2); else if (sotto >= h) su = foglio.bottom + Math.min(8, (sotto - h) / 2);
+  }
+  else for (const r of [...document.querySelectorAll("#composer, #minoBtn")].map(si)) if (r && r.top > alto * .4) giu = Math.max(giu, alto - r.top + 10);
+  box.classList.toggle("stretto", !!foglio);
+  box.style.bottom = su == null ? giu + "px" : "auto"; box.style.top = su == null ? "auto" : su + "px";
+}
+// un avviso con «Annulla» (5 s): lo usano Mac e telefono per i messaggi eliminati
+const avvisoAnnulla = (testo, annulla) => toast(testo, false, { icona: "trash", dura: annulla ? 5000 : 2600, scelta: annulla && { nome: "Annulla", fai: annulla } });
 
 // ================================================================ piccole cose uguali ovunque
 const regOggi = () => new Date(Date.now() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);

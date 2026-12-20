@@ -234,7 +234,7 @@ const Tunnel = {
     const w = await this.chiama(metodo, percorso, { corpo, ...opts });
     const testo = w.parti.join("");
     let j = {}; try { j = testo ? JSON.parse(testo) : {}; } catch {}
-    if (w.st >= 400 || w.errore) throw new Error(j.errore || w.errore || `errore ${w.st}`);
+    if (w.st >= 400 || w.errore) throw Object.assign(new Error(j.errore || w.errore || `errore ${w.st}`), { st: w.st, dati: j });
     return j;
   },
   async blob(percorso) {

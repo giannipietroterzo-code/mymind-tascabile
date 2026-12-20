@@ -16,11 +16,6 @@ function ago(t) {
   if (s < 86400 * 30) return `${Math.round(s / 86400)} g fa`;
   return new Date(t * 1000).toLocaleDateString("it-IT", { day: "numeric", month: "short" });
 }
-function toast(msg, bad) {
-  const t = document.createElement("div");
-  t.className = "toast" + (bad ? " bad" : ""); t.textContent = msg;
-  $("toasts").appendChild(t); setTimeout(() => t.classList.add("via"), bad ? 5000 : 2600); setTimeout(() => t.remove(), bad ? 5400 : 3000);
-}
 function onColor(hex) {
   const n = parseInt(String(hex).replace("#", ""), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) > 165 ? "#141210" : "#ffffff";
@@ -76,11 +71,12 @@ function sheet(html, cls = "") {
   $("sheet-bg").className = "open";
   $("sheet-bg").onclick = closeSheet;
   if (!popAtteso && !history.state?.sheet) history.pushState({ sheet: 1 }, "");
+  Finestra.apri($("sheet"));
   return $("sheet");
 }
 function closeSheet(fromPop) {
   if (!$("sheet").classList.contains("open")) return;
-  $("sheet").className = ""; $("sheet-bg").className = "";
+  $("sheet").className = ""; $("sheet-bg").className = ""; Finestra.chiudi($("sheet"));
   setTimeout(() => { if (!$("sheet").classList.contains("open")) $("sheet").innerHTML = ""; }, 260);
   if (fromPop !== true && history.state?.sheet) { popAtteso = true; history.back(); }
 }
@@ -157,7 +153,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.86";
+const VERSIONE = "1.87";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -166,7 +162,7 @@ async function controllaVersione() {
     const v = r.ok && (await r.json()).v;
     if (!v || v === VERSIONE || NATIVO.app && !piuNuova(v, VERSIONE)) return;
     nuovaVersione = v;
-    if (!NATIVO.app && !A.sec && !daSalvare.size && sessionStorage.getItem("mmt-agg") !== v) return aggiorna();
+    if (!NATIVO.app && !A.sec && !Salvataggi.voci.size && sessionStorage.getItem("mmt-agg") !== v) return aggiorna();
     document.querySelectorAll(".ver").forEach(mostraVersione);
   } catch { /* senza rete: riprovo la prossima volta */ }
 }
@@ -182,7 +178,7 @@ function mostraVersione(el) {
   el.classList.toggle("nuova", !!nuovaVersione);
   el.innerHTML = nuovaVersione ? `↻ ${esc(nuovaVersione)}` : `v${VERSIONE}`;
   el.title = nuovaVersione ? `Versione ${nuovaVersione} pronta: tocca per aggiornare (hai la ${VERSIONE})` : "";
-  el.onclick = nuovaVersione ? () => { if (daSalvare.size) return toast("Prima finisco di salvare la chat sul Mac", true); if (!A.busy || confirm("Sta ancora rispondendo: aggiorno lo stesso?")) aggiorna(); } : null;
+  el.onclick = nuovaVersione ? () => { if (Salvataggi.voci.size) return toast("Prima finisco di salvare la chat sul Mac", true); if (!A.busy || confirm("Sta ancora rispondendo: aggiorno lo stesso?")) aggiorna(); } : null;
 }
 const versioneHtml = () => `<button class="ver"></button>`;
 setInterval(controllaVersione, 15 * 60e3);
@@ -190,7 +186,7 @@ new MutationObserver(() => document.querySelectorAll(".ver:empty").forEach(mostr
 
 const A = {
   sec: null, srv: {}, wss: [], modelli: [], wid: null, tab: "chat", chats: [], chat: null, fonti: [], nota: null,
-  busy: false, ctrl: null, pins: [], foto: [], filtro: "tutte", cerca: "", macOk: null, nascosto: 0, notaEdit: false,
+  busy: false, ctrl: null, pins: [], foto: [], filtro: "tutte", cerca: "", macOk: null, nascosto: 0,
 };
 const ws = () => A.wss.find((w) => w.id === A.wid) || SPECIALI[A.wid] || SPECIALI._libera;
 const isSpecial = () => !!SPECIALI[A.wid];
@@ -274,7 +270,7 @@ function sblocca() {
     extra: `${Busta.pronta() ? `<button class="lock-an" id="lockAnnota">${svg("edit")}<span><b>Annota senza sbloccare</b><small class="in-attesa"></small></span>${svg("mic")}</button>` : ""}<button class="link" id="dimentica">Ho dimenticato il PIN</button>` });
   if ($("lockAnnota")) { $("lockAnnota").onclick = (e) => annotaSheet({ detta: !!e.target.closest("svg:last-child") }); dipingiAttesa(); }
   $("dimentica").onclick = async () => {
-    if (await ask("Senza PIN la chiave non si recupera: cancello l'abbinamento e lo rifai dal Mac (Impostazioni → Telefono, ovunque).", "Cancella", true)) { Cassa.cancella(); Busta.svuota(); avvio(); }
+    if (await ask("Senza PIN la chiave non si recupera: cancello l'abbinamento e lo rifai dal Mac (Impostazioni → Telefono, ovunque)." + await inAttesaAvviso(), "Cancella", true)) { Cassa.cancella(); Busta.svuota(); avvio(); }
   };
 }
 // Il QR apre la pagina in Chrome. Su Android si può continuare qui oppure passare la chiave all'app MyMind: il link
@@ -390,6 +386,7 @@ async function carica(zitto) {
   } catch (e) { A.macOk = 0; A.macErr = e.message; }
   if (!A.wid && !(zitto && $("sheet").classList.contains("open"))) casa(); else dipingiStato();
   if (A.macOk && !zitto) { condivisoInArrivo().then((c) => { if (c) annotaSheet(c); caricaAvvisi(); }); caricaPosta(); svuotaCoda(); }
+  dipingiAttesa();
 }
 function dipingiStato() {
   const el = $("stato"); if (!el) return;
@@ -399,8 +396,9 @@ function dipingiStato() {
   el.className = "stato " + cls; el.innerHTML = `<i></i><span>${txt}</span>`; el.title = txt;
 }
 function blocca() {
-  if (nuovaVersione && !daSalvare.size && !NATIVO.app) return aggiorna();   // è il momento giusto per la versione nuova, ma non con una chat da salvare
-  Tunnel.ferma(); Ricordo.dimentica(); A.sec = null; A.chat = null; A.wid = null; minoVia();
+  if (nuovaVersione && !Salvataggi.voci.size && !NATIVO.app) return aggiorna();   // è il momento giusto per la versione nuova, ma non con una chat da salvare
+  Tunnel.ferma(); Ricordo.dimentica(); A.sec = null; A.chat = null; A.wid = null; minoVia(); Bozze.voci = {};      // le bozze restano chiuse, si riaprono col PIN
+ 
   $("sheet").className = ""; $("sheet-bg").className = ""; $("sheet").innerHTML = "";   // niente fogli aperti sopra la schermata di blocco
   blobs.forEach((u) => URL.revokeObjectURL(u)); blobs.clear();
   sblocca();
@@ -422,7 +420,7 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) { A.nascosto = Date.now(); if (A.sec) Ricordo.rinnova(); return; }
   if (A.sec && A.nascosto && Date.now() - A.nascosto > riposoMax() && !A.busy) blocca();
   controllaVersione();
-  risalvaTutto(); ricaricaChats();
+  Salvataggi.riprova(); ricaricaChats();
 });
 
 // ================================================================ casa: i workspace
@@ -435,7 +433,7 @@ function casa() {
     <section class="hero">
       <form class="askall" id="askall"><span class="mino-av">${LOGO}</span><input id="askq" placeholder="Di' o chiedi qualcosa a Mino…" enterkeyhint="send" autocomplete="off"><button class="ib main" aria-label="Chiedi">${svg("up")}</button></form>
       <button class="annota" id="annota"><span class="ic">${svg("edit")}</span><span class="tx"><b>Annota al volo</b><small>Un pensiero, una misura, una foto: lo metto io al posto giusto</small></span><span class="mic" id="annotaMic">${svg("mic")}</span></button>
-      <p class="in-attesa"></p>
+      <button class="in-attesa" hidden></button>
       <div class="duo"><button id="sapereBtn">${svg("search")}Tutto su…</button><button id="diarioBtn">${svg("ws_calendario")}Diario</button></div></section>
     ${err}
     <div id="posta"></div>
@@ -504,72 +502,184 @@ const Busta = {
     localStorage.setItem(this.PUB, JSON.stringify(await crypto.subtle.exportKey("jwk", k.publicKey)));
     await Cassa.chiudi(pin, segreto);
   },
-  async chiudi(obj) {
+  async sigilla(obj) {                                // → byte che si riaprono solo col PIN
     const pub = await crypto.subtle.importKey("jwk", JSON.parse(localStorage.getItem(this.PUB)), { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
     const k = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt"]), iv = crypto.getRandomValues(new Uint8Array(12));
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, k, enc.encode(JSON.stringify(obj))));
     const kk = new Uint8Array(await crypto.subtle.encrypt({ name: "RSA-OAEP" }, pub, await crypto.subtle.exportKey("raw", k)));
-    const id = Date.now() + "-" + rid();
-    await (await caches.open("mmt-busta")).put(id, new Response(new Blob([new Uint8Array([kk.length >> 8, kk.length & 255]), kk, iv, ct])));
+    const u = new Uint8Array(2 + kk.length + 12 + ct.length);
+    u.set([kk.length >> 8, kk.length & 255]); u.set(kk, 2); u.set(iv, 2 + kk.length); u.set(ct, 14 + kk.length);
+    return u;
+  },
+  async dissigilla(dati, segreto) {
+    const priv = await crypto.subtle.importKey("jwk", segreto.busta, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["decrypt"]);
+    const u = new Uint8Array(dati), n = u[0] << 8 | u[1];
+    const raw = await crypto.subtle.decrypt({ name: "RSA-OAEP" }, priv, u.subarray(2, 2 + n));
+    const k = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+    return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: u.subarray(2 + n, 14 + n) }, k, u.subarray(14 + n))));
+  },
+  // l'id nasce qui e non cambia più: riscrivere una voce (quando un pezzo è arrivato) la lascia al suo posto, e al Mac fa da nome dell'invio
+  async chiudi(obj, id = Date.now() + "-" + rid()) {
+    await (await caches.open("mmt-busta")).put(id, new Response(new Blob([await this.sigilla(obj)])));
     return id;
   },
   async quante() { try { return (await (await caches.open("mmt-busta")).keys()).length; } catch { return 0; } },
-  async apri(segreto) {                               // → [{ id, obj }] in ordine di arrivo
+  // → [{ id, obj }] in ordine di arrivo. Aprire non cancella mai niente: una voce che non si riesce a leggere adesso si salta
+  // (la prossima volta ci si riprova); una chiusa con la chiave di un abbinamento rifatto torna come { id, chiusa: true }.
+  async apri(segreto) {
     if (!segreto?.busta) return [];
-    const priv = await crypto.subtle.importKey("jwk", segreto.busta, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["decrypt"]);
     const c = await caches.open("mmt-busta"), out = [];
     for (const req of await c.keys()) {
       const id = decodeURIComponent(new URL(req.url).pathname.split("/").pop());
-      try {
-        const u = new Uint8Array(await (await c.match(req)).arrayBuffer()), n = u[0] << 8 | u[1];
-        const raw = await crypto.subtle.decrypt({ name: "RSA-OAEP" }, priv, u.subarray(2, 2 + n));
-        const k = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-        out.push({ id, req, obj: JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: u.subarray(2 + n, 14 + n) }, k, u.subarray(14 + n)))) });
-      } catch { /* chiusa con una chiave vecchia (abbinamento rifatto): non si riapre più */ await c.delete(req); }
+      let dati;
+      try { dati = await (await c.match(req)).arrayBuffer(); } catch { continue; }
+      try { out.push({ id, obj: await this.dissigilla(dati, segreto) }); } catch { out.push({ id, chiusa: true }); }
     }
     return out.sort((a, b) => a.id.localeCompare(b.id));
   },
-  async togli(req) { await (await caches.open("mmt-busta")).delete(req); },
-  async svuota() { localStorage.removeItem(this.PUB); try { await caches.delete("mmt-busta"); } catch {} },
+  async togli(id) { await (await caches.open("mmt-busta")).delete(id); },
+  async svuota() { localStorage.removeItem(this.PUB); for (const n of ["mmt-busta", "mmt-bozze"]) try { await caches.delete(n); } catch {} },
 };
 // Mette un appunto in coda (chiuso) e, se il telefono è sbloccato, lo fa partire subito in sottofondo
 async function cattura(obj) {
   obj.t = Date.now();
   if (Busta.pronta()) {
     await Busta.chiudi(obj);
-    if (A.sec) { toast(obj.testo ? "Annoto…" : "Mando le foto…"); svuotaCoda(); }
-    else { toast("Messo da parte: lo annoto appena sblocchi"); dipingiAttesa(); }
+    if (A.sec) { if (!A.macOk) codaDice("Messo da parte: parte appena il Mac risponde"); else if (!codaInCorso) codaDice(obj.testo ? "Annoto…" : "Mando le foto…", { lavoro: true }); dipingiAttesa(); svuotaCoda(); }
+    else { codaDice("Messo da parte: lo annoto appena sblocchi"); dipingiAttesa(); }
     return;
   }
   if (!A.sec) throw new Error("Sblocca una volta col PIN: da allora potrai annotare senza");
-  toast("Annoto…"); await mandaAppunto(obj);          // primo uso, la busta non c'è ancora: mando direttamente
+  codaDice("Annoto…", { lavoro: true });               // primo uso, la busta non c'è ancora: mando direttamente
+  try { if (await codaAvanza({ id: Date.now() + "-" + rid(), obj }, false) === "smistare") throw new Error("Scegli tu il workspace: da solo non sono sicuro"); }
+  catch (e) { codaDice(e.message, { male: true }); throw Object.assign(e, { detto: true }); }
   caricaPosta();
 }
-let codaInCorso = false, codaTimer = 0;
-async function svuotaCoda() {
-  if (codaInCorso || !A.sec || !A.macOk) return;
-  codaInCorso = true; clearTimeout(codaTimer);
-  try {
-    const voci = await Busta.apri(A.sec);
-    let posta = null, rimaste = 0;
-    for (const v of voci) {
-      try {
-        if (v.obj.attesa) {                           // foto di un appunto che aspettava di sapere il workspace
-          posta = posta || await api("GET", "annota");
-          const p = posta.find((x) => x.id === v.obj.attesa);
-          if (p?.stato === "annotato") await mandaFoto(p.ws, v.obj.foto);
-          else if (p && p.stato === "da_smistare") { rimaste++; continue; }
-        } else await mandaAppunto(v.obj);
-        await Busta.togli(v.req);
-      } catch (e) { rimaste++; if (!/vuoto/.test(e.message)) break; }   // il Mac non risponde: riprovo dopo, in ordine
-    }
-    if (voci.length) { caricaPosta(); carica(true); }
-    if (rimaste) codaTimer = setTimeout(svuotaCoda, 25e3);
-  } finally { codaInCorso = false; dipingiAttesa(); }
+// —— la coda ——
+// Una voce esce dalla coda in tre casi soltanto: il Mac ha confermato tutto, l'appunto è stato annullato apposta, o la scarti
+// tu. In ogni altro caso resta, col suo perché: lo vedi (e scegli) toccando «in attesa».
+let codaInCorso = false, codaAncora = false, codaTimer = 0;
+// Quello che succede alla coda si dice con un avviso solo, che cambia man mano: mentre manda, com'è andata, se serve una tua scelta.
+const codaDice = (testo, { male, ...o } = {}) => toast(testo, male, { cosa: "coda", ...o });
+let codaFatte = [];                                   // [{ testo, dove }] arrivate in questa partenza: alla seconda si riassume
+function codaDetto(testo, dove) {
+  codaFatte.push({ testo, dove });
+  const n = codaFatte.length, posti = [...new Set(codaFatte.map((x) => x.dove).filter(Boolean))];
+  codaDice(n === 1 ? testo : `${n} arrivati sul Mac${posti.length ? ": " + posti.slice(0, 3).map((x) => `«${x}»`).join(", ") + (posti.length > 3 ? "…" : "") : ""}`);
 }
-const mandaFoto = async (ws, foto) => {
-  for (const b of foto || []) await api("POST", `workspace/${ws}/carica?nome=${encodeURIComponent("Foto " + new Date().toLocaleString("it-IT").replace(/[/:]/g, "-") + ".jpg")}`, null, { corpo: unb64(b), ct: "image/jpeg", attesa: 180e3 });
-};
+const codaPerche = new Map();                         // id → "smistare" · "sconosciuto" · "chiave" · { errore }
+async function svuotaCoda() {
+  if (codaInCorso) { codaAncora = true; return; }     // arrivata mentre sta partendo: un giro in più, senza aspettare
+  if (!A.sec || !A.macOk) return;
+  codaInCorso = true; clearTimeout(codaTimer); codaFatte = [];
+  const visti = new Set(); let ferma = false, restano = 0;      // ogni voce si prova una volta per partenza: niente giri a vuoto
+  try {
+    do {
+      codaAncora = false;
+      for (const v of await Busta.apri(A.sec)) {
+        if (visti.has(v.id)) continue;
+        visti.add(v.id);
+        if (v.chiusa) { codaPerche.set(v.id, "chiave"); continue; }
+        try {
+          const come = await codaAvanza(v);
+          if (come === "fatta") { await Busta.togli(v.id); codaPerche.delete(v.id); } else { codaPerche.set(v.id, come); restano++; }
+        } catch (e) {
+          codaPerche.set(v.id, { errore: e.message }); restano++;
+          if (!e.st || e.st === 502 || e.st === 401) { ferma = true; break; }      // il Mac non c'è: riprovo dopo, in ordine. Se invece ha detto no a questa, le altre partono
+        }
+        if (!A.sec) { ferma = true; break; }
+      }
+    } while (codaAncora && !ferma);
+    if (visti.size) { caricaPosta(); carica(true); }
+    if (ferma && [...codaPerche.values()].some((x) => x.errore)) codaDice("Il Mac non risponde: è tutto al sicuro qui, riprovo da solo");      // «Annoto…» non resta lì a girare
+    if (restano) codaTimer = setTimeout(svuotaCoda, ferma ? 25e3 : 120e3);
+  } finally { codaInCorso = false; dipingiAttesa(); if (visti.size && document.querySelector("#sheet.open .coda") && !codaAMano) codaSheet(); }
+}
+// Porta avanti una voce: prima dove va, poi le foto una per una. Ogni passo confermato si segna nella voce, così se l'app si
+// chiude a metà si riprende da lì; e ogni invio ha il suo nome (op), così se si perde solo la risposta il Mac lo riconosce.
+// → "fatta" · "smistare" (aspetta che tu scelga dove) · "sconosciuto" (il Mac non sa più di quale appunto si parla)
+async function codaAvanza({ id, obj: o }, resta = true) {
+  const segna = () => resta ? Busta.chiudi(o, id) : null, foto = (o.foto || []).filter(Boolean).length;
+  if (o.attesa) { o.appunto = o.attesa; delete o.attesa; }                          // voci messe in coda dalla 1.86 o prima
+  if (!o.dest) {
+    let r;
+    if (o.appunto) {
+      r = (await api("GET", `annota?anche=${encodeURIComponent(o.appunto)}`)).find((x) => x.id === o.appunto);
+      if (!r) return "sconosciuto";
+      if (r.stato !== "annotato" && r.stato !== "annullato") return "smistare";
+    } else if (o.testo) {
+      r = await api("POST", "annota", { testo: o.testo, ws: o.ws || undefined, origine: o.origine || "telefono", scritto: o.t || Date.now(), op: id }, { attesa: 150e3 });
+    } else if (!foto) return "fatta";
+    else if (o.ws) r = { stato: "annotato", ws: o.ws, nome: A.wss.find((w) => w.id === o.ws)?.nome || o.ws };
+    else r = await api("POST", "annota/foto", { foto: await rimpicciolita(o.foto[0]), op: id }, { attesa: 150e3 });
+    if (r.stato === "annullato") { codaDetto(foto ? "Appunto annullato: le sue foto non le mando" : "Appunto annullato"); return "fatta"; }
+    if (r.stato === "da_smistare") {
+      const scegli = () => foto ? codaSheet() : caricaPosta().then(() => { const p = (A.posta || []).find((x) => x.id === r.id); if (p) appuntoSheet(p); });
+      codaDice(o.testo ? "Un appunto aspetta che tu scelga dove" : `Una foto (${r.descrizione}) aspetta che tu scelga dove`, { scelta: { nome: "Scegli", fai: scegli } }); navigator.vibrate?.([20, 50, 20]);
+      if (!foto) return "fatta";                      // il testo è già sul Mac, tra quelli da smistare
+      o.appunto = r.id; await segna(); return "smistare";
+    }
+    Object.assign(o, { dest: r.ws, nome: r.nome, descrizione: r.descrizione, chiedi: r.chiedi });
+    if (foto) await segna();
+  }
+  for (let k = 0; k < (o.foto || []).length; k++) {
+    if (!o.foto[k]) continue;
+    const nome = "Foto " + new Date(o.t || Date.now()).toLocaleString("it-IT").replace(/[/:]/g, "-") + ".jpg";
+    await api("POST", `workspace/${o.dest}/carica?nome=${encodeURIComponent(nome)}&op=${encodeURIComponent(`${id}-${k}`)}`, null, { corpo: unb64(o.foto[k]), ct: "image/jpeg", attesa: 180e3 });
+    o.foto[k] = null;
+    if (o.foto.some(Boolean)) await segna();
+  }
+  const quante = (o.foto || []).length;
+  codaDetto(o.testo ? `Annotato in «${o.nome}»${quante ? ` · ${quante} foto tra le fonti` : ""}` : `${quante > 1 ? quante + " foto" : "Foto"} in «${o.nome}»${o.descrizione ? ": " + o.descrizione : ""}`, o.nome); navigator.vibrate?.([10, 60, 10]);
+  // «già che ci sei»: solo se non stai facendo altro (niente foglio aperto, niente tastiera, nessuna risposta in arrivo)
+  const libero = A.sec && !document.hidden && !A.busy && !$("sheet").classList.contains("open") && !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName);
+  if (o.chiedi?.length && !o.risposta && libero) memMancaSheet(o.dest, o.chiedi);
+  return "fatta";
+}
+// Dove va una voce ferma, deciso da te. Se il Mac conosce ancora l'appunto lo sistema lì, sennò riparte da capo in quel workspace.
+async function codaScegli(id, wid) {
+  const v = (await Busta.apri(A.sec)).find((x) => x.id === id); if (!v?.obj) return;
+  const o = v.obj, pid = o.appunto || o.attesa;
+  const p = pid && (await api("GET", `annota?anche=${encodeURIComponent(pid)}`)).find((x) => x.id === pid);
+  if (p?.stato === "da_smistare") await api("POST", "annota", { testo: p.testo, ws: wid, id: pid }, { attesa: 150e3 });
+  else if (p?.stato !== "annotato") { delete o.appunto; delete o.attesa; o.ws = wid; }
+  await Busta.chiudi(o, id);
+}
+let codaAMano = false;                                // «Riprova» o una scelta dal foglio: lo ridisegna chi l'ha chiesto
+async function codaSheet() {
+  const voci = await Busta.apri(A.sec), cond = await Condivise.elenco(), nomeWs = (w) => A.wss.find((x) => x.id === w)?.nome || w;
+  const dice = (v) => {
+    const p = codaPerche.get(v.id);
+    if (v.chiusa) return "Chiusa con la chiave di un abbinamento precedente: qui non si può più aprire. La puoi solo scartare.";
+    if (p === "sconosciuto") return "Il Mac non ha più l'appunto a cui appartiene: scegli tu il workspace.";
+    if (p === "smistare" || v.obj.appunto || v.obj.attesa) return "Non è chiaro dove va: scegli il workspace.";
+    if (p?.errore) return (v.obj.dest ? `Va in «${nomeWs(v.obj.dest)}». ` : "") + "Ultimo tentativo: " + p.errore;
+    return A.macOk ? "Sta per partire." : "Parte appena il Mac risponde.";
+  };
+  const url = [];
+  const s = sheet(`<div class="an coda"><h3 class="sh">${svg("up")}In attesa</h3>
+    ${!voci.length && !cond.length ? '<p class="vuoto">Niente in attesa: è tutto sul Mac.</p>' : ""}
+    ${cond.map((c) => `<div class="co"><div class="co-t"><span><b>${esc((c.testo || "Condivisione").slice(0, 160))}</b><small>${c.foto ? c.foto + " foto · " : ""}Condivisa da un'altra app, da finire</small></span></div>
+      <div class="co-b"><button class="btn sm" data-capri="${esc(c.sid)}">Apri</button><button class="btn sm danger-t" data-cvia="${esc(c.sid)}">Scarta</button></div></div>`).join("")}
+    ${voci.map((v) => { const o = v.obj || {}, foto = (o.foto || []).filter(Boolean), sceglie = !v.chiusa && !o.dest;
+      return `<div class="co" data-v="${esc(v.id)}"><div class="co-t">${foto.length ? `<span class="co-f">${foto.slice(0, 3).map((f) => { const u = URL.createObjectURL(new Blob([unb64(f)], { type: "image/jpeg" })); url.push(u); return `<img src="${u}" alt="">`; }).join("")}</span>` : ""}
+        <span><b>${esc((o.testo || (v.chiusa ? "Non leggibile" : foto.length === 1 ? "Una foto" : foto.length + " foto")).slice(0, 160))}</b><small>${foto.length && o.testo ? foto.length + " foto · " : ""}${ago(+v.id.split("-")[0] / 1000)}</small></span></div>
+        <p>${esc(dice(v))}</p>
+        ${sceglie ? `<div class="chipsrow wrap">${A.wss.map((w) => `<button data-w="${esc(w.id)}" class="${o.ws === w.id ? "on" : ""}">${esc(w.nome)}</button>`).join("")}</div>` : ""}
+        <div class="co-b">${v.chiusa ? "" : `<button class="btn sm" data-su>${svg("redo")}Riprova</button>`}<button class="btn sm danger-t" data-via>${svg("trash")}Scarta</button></div></div>`; }).join("")}</div>`, "tall");
+  setTimeout(() => url.forEach((u) => URL.revokeObjectURL(u)), 60e3);
+  const rifai = async () => { codaAMano = true; try { await svuotaCoda(); } finally { codaAMano = false; } if (s.querySelector(".coda")) codaSheet(); };
+  s.querySelectorAll("[data-v]").forEach((el) => {
+    const id = el.dataset.v;
+    el.querySelectorAll("[data-w]").forEach((b) => b.onclick = async () => { el.classList.add("va"); try { await codaScegli(id, b.dataset.w); } catch (e) { toast(e.message, true); } rifai(); });
+    if (el.querySelector("[data-su]")) el.querySelector("[data-su]").onclick = async () => { el.classList.add("va"); if (!A.macOk) await carica(true); rifai(); };
+    el.querySelector("[data-via]").onclick = async () => { if (await ask("La scarto? Da questo telefono sparisce, e sul Mac non è mai arrivata per intero.", "Scarta", true)) { await Busta.togli(id); codaPerche.delete(id); toast("Scartata"); } dipingiAttesa(); codaSheet(); };
+  });
+  s.querySelectorAll("[data-capri]").forEach((b) => b.onclick = async () => annotaSheet(await Condivise.leggi(b.dataset.capri)));
+  s.querySelectorAll("[data-cvia]").forEach((b) => b.onclick = async () => { if (await ask("Scarto questa condivisione? Nell'app da cui veniva resta.", "Scarta", true)) await Condivise.togli(b.dataset.cvia); dipingiAttesa(); codaSheet(); });
+}
+// prima di cancellare la chiave di questo telefono: quello che aspetta si perderebbe, e va detto
+const inAttesaAvviso = async () => { const n = await Busta.quante(); return n ? ` Attenzione: ${n === 1 ? "un appunto non è ancora arrivato" : n + " appunti non sono ancora arrivati"} sul Mac, e ${n === 1 ? "andrebbe perso" : "andrebbero persi"}.` : ""; };
 // una copia piccola (1024 px) della foto, solo per farla guardare al modello che sceglie il workspace
 async function rimpicciolita(b64, lato = 1024) {
   const img = await createImageBitmap(new Blob([unb64(b64)], { type: "image/jpeg" }));
@@ -577,32 +687,6 @@ async function rimpicciolita(b64, lato = 1024) {
   cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
   cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
   return cv.toDataURL("image/jpeg", 0.8).split(",")[1];
-}
-async function mandaAppunto(o) {
-  if (!o.testo && o.ws) { await mandaFoto(o.ws, o.foto); toast(`Foto aggiunte in «${A.wss.find((w) => w.id === o.ws)?.nome || o.ws}»`); return; }
-  if (!o.testo) {                                     // solo uno scatto: un modello lo guarda e dice dove va
-    if (!o.foto?.length) throw new Error("appunto vuoto");
-    const r = await api("POST", "annota/foto", { foto: await rimpicciolita(o.foto[0]) }, { attesa: 150e3 });
-    if (r.stato === "da_smistare") {
-      if (Busta.pronta()) await Busta.chiudi({ attesa: r.id, foto: o.foto });
-      toast(`Una foto (${r.descrizione}) aspetta che tu scelga dove metterla`, true); navigator.vibrate?.([20, 50, 20]);
-      return;
-    }
-    await mandaFoto(r.ws, o.foto);
-    toast(`${o.foto.length > 1 ? o.foto.length + " foto" : "Foto"} in «${r.nome}»: ${r.descrizione}`); navigator.vibrate?.([10, 60, 10]);
-    return;
-  }
-  const r = await api("POST", "annota", { testo: o.testo, ws: o.ws || undefined, origine: o.origine || "telefono", scritto: o.t || Date.now() }, { attesa: 150e3 });
-  if (r.stato === "da_smistare") {
-    if (o.foto?.length && Busta.pronta()) await Busta.chiudi({ attesa: r.id, foto: o.foto });   // le foto aspettano la scelta
-    toast("Un appunto aspetta che tu scelga dove metterlo", true); navigator.vibrate?.([20, 50, 20]);
-    return;
-  }
-  await mandaFoto(r.ws, o.foto);
-  toast(`Annotato in «${r.nome}»${o.foto?.length ? ` · ${o.foto.length} foto tra le fonti` : ""}`); navigator.vibrate?.([10, 60, 10]);
-  // «già che ci sei»: solo se non stai facendo altro (niente foglio aperto, niente tastiera, nessuna risposta in arrivo)
-  const libero = A.sec && !document.hidden && !A.busy && !$("sheet").classList.contains("open") && !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName);
-  if (r.chiedi?.length && !o.risposta && libero) memMancaSheet(r.ws, r.chiedi);
 }
 function memMancaSheet(wid, lista) {
   const s = sheet(memMancaHtml(lista));
@@ -614,8 +698,14 @@ function memMancaSheet(wid, lista) {
   });
 }
 async function dipingiAttesa() {
-  const n = await Busta.quante();
-  for (const el of document.querySelectorAll(".in-attesa")) { el.textContent = n ? `${n} ${n === 1 ? "appunto" : "appunti"} in attesa${A.sec ? ": li mando appena il Mac risponde" : " dello sblocco"}` : ""; }
+  const n = await Busta.quante(), c = A.sec ? (await Condivise.elenco()).length : 0, p = [...codaPerche.values()];
+  const scegli = p.some((x) => x === "smistare" || x === "sconosciuto"), no = p.some((x) => x === "chiave" || (x.errore && A.macOk));
+  const perche = !A.sec ? " dello sblocco" : scegli ? ": scegli dove" : no ? ": guarda perché" : !n ? "" : A.macOk ? (n === 1 ? ": lo sto mandando" : ": li sto mandando") : n === 1 ? ": parte appena il Mac risponde" : ": partono appena il Mac risponde";
+  const testo = [n ? `${n} ${n === 1 ? "appunto" : "appunti"} in attesa${perche}` : "", c ? `${c} ${c === 1 ? "condivisione" : "condivisioni"} da finire` : ""].filter(Boolean).join(" · ");
+  for (const el of document.querySelectorAll(".in-attesa")) {
+    el.textContent = testo;
+    if (el.tagName === "BUTTON") { el.hidden = !testo; el.onclick = () => codaSheet(); }
+  }
 }
 
 // ================================================================ secondo cervello: annota al volo, condividi, avvisi
@@ -650,7 +740,7 @@ function annotaSheet(pre = {}) {
     <div class="an-foto" id="anFoto"></div>
     <div class="an-btns">${SR ? `<button class="btn" id="anMic">${svg("mic")}Detta</button>` : ""}<button class="btn" id="anCam">${svg("camera")}Scatta</button><button class="btn" id="anGal">${svg("image")}Galleria</button></div>
     ${chiuso ? "" : `<div class="chipsrow" id="anWs"></div>`}
-    <p class="an-msg" id="anMsg"></p>
+    <p class="an-msg" id="anMsg">${(pre.avvisi || []).map(esc).join(" ")}</p>
     <button class="btn main" id="anSalva">${svg("ok")}Salva</button>
     ${chiuso ? `<p class="an-nota">${svg("key")}Resta chiuso sul telefono: si legge solo col tuo PIN, e parte verso il Mac al prossimo sblocco.</p>` : ""}
     <input type="file" id="anCamIn" accept="image/*" capture="environment" hidden><input type="file" id="anGalIn" accept="image/*" multiple hidden></div>`, "tall");
@@ -685,12 +775,13 @@ function annotaSheet(pre = {}) {
     if (!t && !st.foto.length) { toast("Scrivi qualcosa o aggiungi una foto", true); return; }
     closeSheet();                                      // subito: il resto succede in sottofondo
     try { await cattura({ testo: t, ws: st.ws || "", foto: st.foto.map((f) => f.b64) }); }
-    catch (e) { toast(e.message, true); annotaSheet({ testo: t, ws: st.ws, foto: st.foto }); }
+    catch (e) { toast(/quota/i.test(e.name + e.message) ? "Sul telefono non c'è più spazio: libera qualcosa e riprova" : e.message, true, e.detto && { cosa: "coda" }); annotaSheet({ ...pre, detta: false, testo: t, ws: st.ws, foto: st.foto }); return; }
+    if (pre.condivisa) { await Condivise.togli(pre.condivisa); dipingiAttesa(); setTimeout(apriCondivisa, 400); }      // al sicuro nella coda: adesso si può togliere. Ce n'è un'altra?
   };
 }
 // ---------------------------------------------------------------- ultimi appunti: dove sono finiti, sposta, annulla
 async function caricaPosta() {
-  try { A.posta = await api("GET", "annota"); } catch { return; }
+  try { A.posta = await api("GET", "annota?breve=1"); } catch { return; }
   dipingiPosta();
 }
 function dipingiPosta() {
@@ -708,28 +799,56 @@ function appuntoSheet(v) {
     <div class="lab">${v.stato === "da_smistare" ? (v.tipo === "foto" ? "Dove la metto?" : "Dove lo metto?") : `Ora è in «${esc(v.nome)}». Spostalo in…`}</div>
     <div class="chipsrow wrap">${A.wss.map((w) => `<button data-w="${esc(w.id)}" class="${v.ws === w.id ? "on" : ""}${v.proposto === w.id ? " prop" : ""}">${esc(w.nome)}</button>`).join("")}</div>`}
     <button class="btn danger-t" id="paVia">${svg("trash")}${v.stato === "da_smistare" ? (v.tipo === "foto" ? "Buttala" : "Buttalo") : v.tipo === "foto" ? "Toglila da questo elenco" : "Annulla l'appunto (lo tolgo dalla nota)"}</button></div>`);
-  const fai = async (cosa, msg) => { closeSheet(); toast(msg); try { await cosa(); } catch (e) { toast(e.message, true); } caricaPosta(); svuotaCoda(); carica(true); };
+  const fai = async (cosa, msg) => { const k = { cosa: "appunto" + v.id }; closeSheet(); toast(msg, false, { ...k, lavoro: true }); try { toast(await cosa(), false, k); } catch (e) { toast(e.message, true, k); } caricaPosta(); svuotaCoda(); carica(true); };
   s.querySelectorAll("[data-w]").forEach((b) => b.onclick = () => {
     if (b.dataset.w === v.ws) return closeSheet();
     const nome = A.wss.find((w) => w.id === b.dataset.w)?.nome;
-    fai(async () => { await api("POST", "annota", { testo: v.testo, ws: b.dataset.w, id: v.id }, { attesa: 150e3 }); toast(`${v.stato === "da_smistare" ? "Annotato" : "Spostato"} in «${nome}»`); }, v.stato === "da_smistare" ? "Annoto…" : "Lo sposto…");
+    fai(async () => { await api("POST", "annota", { testo: v.testo, ws: b.dataset.w, id: v.id }, { attesa: 150e3 }); return `${v.stato === "da_smistare" ? "Annotato" : "Spostato"} in «${nome}»`; }, v.stato === "da_smistare" ? "Annoto…" : "Lo sposto…");
   });
-  s.querySelector("#paVia").onclick = () => fai(async () => { await api("POST", `annota/${v.id}/annulla`, {}); toast("Appunto tolto"); }, "Lo tolgo…");
+  s.querySelector("#paVia").onclick = () => fai(async () => { await api("POST", `annota/${v.id}/annulla`, {}); return "Appunto tolto"; }, "Lo tolgo…");
 }
-// «Condividi → MyMind» da un'altra app: il service worker ha messo da parte testo e foto, qui li riprendo e li cancello
-async function condivisoInArrivo() {
-  try {
-    if (!(await caches.has("mmt-condiviso"))) return null;
-    const c = await caches.open("mmt-condiviso"), out = { testo: "", foto: [] };
-    for (const req of await c.keys()) {
-      const r = await c.match(req), nome = new URL(req.url).pathname.split("/").pop();
-      if (nome === "testo") out.testo = await r.text();
-      else out.foto.push(await toJpeg(await r.blob(), 2400));
-    }
-    await caches.delete("mmt-condiviso");
-    return out.testo || out.foto.length ? out : null;
-  } catch { return null; }
+// «Condividi → MyMind» da un'altra app: il service worker (o il plugin Android) mette da parte ogni condivisione per conto
+// suo, sotto «condivisa-<id>/»: le foto e, per ultima, la scheda «meta» col testo. Se la scheda c'è, la condivisione è intera.
+// Esce da lì solo quando l'hai salvata (o scartata): se chiudi a metà la ritrovi in «In attesa».
+const Condivise = {
+  viste: new Set(),                                   // già aperte da quando l'app è su: non si ripresentano da sole
+  async elenco() {
+    try {
+      if (!(await caches.has("mmt-condiviso"))) return [];
+      const c = await caches.open("mmt-condiviso"), per = new Map();
+      for (const req of await c.keys()) {
+        const p = new URL(req.url).pathname.split("/"), nome = p.pop(), sid = /^condivisa-/.test(p[p.length - 1]) ? p.pop().slice(10) : "prima";
+        if (!per.has(sid)) per.set(sid, { sid, foto: 0, chiavi: [] });
+        const v = per.get(sid); v.chiavi.push(req);
+        if (nome === "meta") Object.assign(v, { intera: true, ...(({ testo, avvisi }) => ({ testo, avvisi }))(await (await c.match(req)).json()) });
+        else if (nome === "testo") Object.assign(v, { intera: true, testo: await (await c.match(req)).text() });      // messa da una versione fino alla 1.86
+        else v.foto++;
+      }
+      // senza scheda: la sta ancora scrivendo, oppure si è interrotta (dopo due minuti si mostra quello che c'è)
+      return [...per.values()].filter((v) => v.intera || v.sid === "prima" || Date.now() - parseInt(v.sid) > 120e3).sort((a, b) => a.sid === "prima" ? -1 : b.sid === "prima" ? 1 : a.sid.localeCompare(b.sid));
+    } catch { return []; }
+  },
+  async leggi(sid) {
+    const v = (await this.elenco()).find((x) => x.sid === sid); if (!v) return null;
+    const c = await caches.open("mmt-condiviso"), foto = [], avvisi = [...(v.avvisi || [])];
+    if (!v.intera) avvisi.push("La condivisione si è interrotta: forse manca qualcosa.");
+    let rotte = 0;
+    const ordine = (r) => +(/foto-(\d+)$/.exec(r.url)?.[1] ?? -1);
+    for (const req of v.chiavi.filter((r) => ordine(r) >= 0).sort((a, b) => ordine(a) - ordine(b))) try { foto.push(await toJpeg(await (await c.match(req)).blob(), 2400)); } catch { rotte++; }
+    if (rotte) avvisi.push(rotte === 1 ? "Una foto non si riesce a leggere." : `${rotte} foto non si riescono a leggere.`);
+    this.viste.add(sid);
+    return { condivisa: sid, testo: v.testo || "", foto, avvisi };
+  },
+  async togli(sid) {
+    const v = (await this.elenco()).find((x) => x.sid === sid), c = await caches.open("mmt-condiviso");
+    for (const req of v?.chiavi || []) await c.delete(req);
+  },
+};
+async function condivisoInArrivo() {                  // la prossima da finire, la più vecchia per prima
+  const v = (await Condivise.elenco()).find((x) => !Condivise.viste.has(x.sid));
+  return v ? Condivise.leggi(v.sid) : null;
 }
+const apriCondivisa = () => condivisoInArrivo().then((c) => { if (c) annotaSheet(c); });
 
 // ---------------------------------------------------------------- avvisi: il grosso è in comune.js (Avvisi), qui solo la cornice
 Avvisi.casa = {
@@ -861,12 +980,12 @@ function menu() {
   s.querySelector('[data-m="diario"]').onclick = () => diarioSheet();
   s.querySelector('[data-m="stile"]').onclick = () => { pref.stile = pref.stile === "tech" ? "atelier" : "tech"; savePref(); applicaTema(); closeSheet(); toast("Stile " + STILI[pref.stile][0]); };
   s.querySelector('[data-m="pin"]').onclick = () => { closeSheet(); const sec = A.sec; pinPad({ titolo: "Nuovo PIN", sotto: "Sei cifre.", onPin: async (p) => { await Cassa.chiudi(p, sec); toast("PIN cambiato"); casa(); } }); };
-  s.querySelector('[data-m="via"]').onclick = async () => { closeSheet(); if (await ask("Cancello la chiave da questo telefono? Per tornare a usarlo serve un nuovo abbinamento dal Mac.", "Dimentica", true)) { Cassa.cancella(); Busta.svuota(); Tunnel.ferma(); A.sec = null; nessunAbbinamento(); } };
+  s.querySelector('[data-m="via"]').onclick = async () => { closeSheet(); if (await ask("Cancello la chiave da questo telefono? Per tornare a usarlo serve un nuovo abbinamento dal Mac." + await inAttesaAvviso(), "Dimentica", true)) { Cassa.cancella(); Busta.svuota(); Tunnel.ferma(); A.sec = null; nessunAbbinamento(); } };
 }
 
 // ================================================================ un workspace
 async function apriWs(id, tab = "chat") {
-  A.wid = id; A.tab = isSpecial() && tab !== "chat" ? "chat" : tab; A.chat = null; A.pins = []; A.foto = []; A.nota = null; A.fonti = []; A.notaEdit = false; A.cestino = [];
+  A.wid = id; A.tab = isSpecial() && tab !== "chat" ? "chat" : tab; A.chat = null; A.pins = []; A.foto = []; A.nota = null; A.fonti = []; A.cestino = [];
   history.pushState({ v: "ws" }, "");
   tinta(ws().colore);
   schermoWs();
@@ -874,17 +993,19 @@ async function apriWs(id, tab = "chat") {
   const [chats, cest] = await Promise.all([api("GET", `workspace/${id}/chats`).catch(() => []), api("GET", `workspace/${id}/chats/cestino`).catch(() => null)]);
   if (A.wid !== wid) return;
   A.cestino = cest?.voci || [];
-  A.chats = (chats || []).map(chatVista).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  A.chats = Salvataggi.unisci(wid, chats || []).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   if (A.tab === "chat" && !A.chat) disegnaTab();
   if (!isSpecial()) caricaFonti();
 }
 function schermoWs() {
   const w = ws();
   $("app").innerHTML = `<div class="wsv">
-    <div class="testa"><header class="top ws"><button class="ib" id="indietro">${svg("left")}</button>${tile(w)}<div class="tt"><b>${esc(w.nome)}</b><small id="sottoWs">${isSpecial() ? w.sotto : `${w.fonti || 0} fonti`}</small></div><button class="ib campana" id="avvisiBtn" aria-label="Da ricordare" title="Da ricordare">${svg("bell")}<i id="avvisiN"></i></button><button class="mchip" id="mchip"></button></header>
+    <div class="testa"><header class="top ws"><button class="ib" id="indietro" aria-label="Alla home">${svg("left")}</button>${tile(w)}<div class="tt"><b>${esc(w.nome)}</b><small id="sottoWs">${isSpecial() ? w.sotto : `${w.fonti || 0} fonti`}</small></div><button class="ib campana" id="avvisiBtn" aria-label="Da ricordare" title="Da ricordare">${svg("bell")}<i id="avvisiN"></i></button><button class="mchip" id="mchip"></button></header>
     ${isSpecial() ? "" : `<nav class="tabs" id="tabs">${[["chat", "Chat"], ["nota", "Nota"], ["fonti", "Fonti"]].map(([k, l]) => `<button data-t="${k}" class="${A.tab === k ? "on" : ""}">${svg(k === "chat" ? "chat" : k === "nota" ? "note" : "files")}${l}</button>`).join("")}</nav>`}</div>
+    <button class="salva-stato" id="salvaStato" hidden></button>
     <main id="corpo"></main>
     <div id="composer"></div></div>`;
+  dipingiSalvataggi();
   // la freccia in alto porta sempre alla home in un tocco: se c'è una chat aperta salta anche il suo passo nella cronologia
   // (il tasto Indietro di Android invece fa un passo alla volta: dalla chat all'elenco, poi alla home)
   $("indietro").onclick = () => {
@@ -893,7 +1014,7 @@ function schermoWs() {
   };
   $("app").querySelectorAll("[data-t]").forEach((b) => b.onclick = () => {
     if (b.dataset.t === "chat" && A.tab === "chat" && A.chat && !A.busy && history.state?.v === "chat") return history.back();   // «Chat» toccato dentro una chat: torna all'elenco
-    A.tab = b.dataset.t; A.notaEdit = false; $("tabs").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); disegnaTab(); });
+    A.tab = b.dataset.t; $("tabs").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); disegnaTab(); });
   $("mchip").onclick = sceltaModello;
   $("avvisiBtn").onclick = () => mostraAvvisi(true);    // la campanella c'è anche dentro un workspace, con lo stesso numerino della home
   dipingiAvvisi();
@@ -941,8 +1062,7 @@ async function cancellaChat(ch) {
   const parla = (ch.messages || []).some((m) => m.role === "user");
   const via = async (dopo) => {
     verificaN++;
-    const d = daSalvare.get(ch.id); if (d) { clearTimeout(d.timer); daSalvare.delete(ch.id); }
-    try { await api("DELETE", `workspace/${wid}/chats/${encodeURIComponent(ch.id)}`); } catch (e) { return toast(e.message, true); }
+    try { await Salvataggi.completa(wid, ch.id); await api("DELETE", `workspace/${wid}/chats/${encodeURIComponent(ch.id)}`); } catch (e) { return toast(e.message, true); }
     if (A.wid !== wid) return;
     A.chats = A.chats.filter((c) => c.id !== ch.id);
     if (parla) A.cestino = [{ id: ch.id }, ...(A.cestino || []).filter((c) => c.id !== ch.id)];
@@ -994,7 +1114,7 @@ async function cestinoSheet() {
     box.querySelectorAll("[data-su]").forEach((b) => b.onclick = async () => {
       try { disegna(await api("POST", `workspace/${wid}/chats/cestino/${encodeURIComponent(b.dataset.su)}`)); } catch (e) { return toast(e.message, true); }
       const chats = await api("GET", `workspace/${wid}/chats`).catch(() => null);
-      if (chats && A.wid === wid) { A.chats = chats.map(chatVista).sort((a, c) => (c.updated || 0) - (a.updated || 0)); if (!A.chat && A.tab === "chat") disegnaChats(); }
+      if (chats && A.wid === wid) { A.chats = Salvataggi.unisci(wid, chats, A.chats).sort((a, c) => (c.updated || 0) - (a.updated || 0)); if (!A.chat && A.tab === "chat") disegnaChats(); }
       toast("Chat ripresa");
     });
     box.querySelectorAll("[data-giu]").forEach((b) => b.onclick = async () => {
@@ -1087,7 +1207,7 @@ function notaAutoHtml(m, i) {
   const off = n.stato === "annullato";
   const righe = n.modifiche.map((x) => x.op === "aggiungi" ? x.righe.map((r) => `<div class="na-add">${esc(r)}</div>`).join("")
     : x.op === "sostituisci" ? `<div class="na-del">${esc(x.vecchia)}</div><div class="na-add">${esc(x.nuova)}</div>` : `<div class="na-del">${esc(x.vecchia)}</div>`).join("");
-  return `<details class="nauto${off ? " off" : ""}"><summary>${svg(off ? "redo" : "note")}<b>${off ? "Modifica annullata" : "Nota aggiornata"}</b>${svg("chev")}</summary><div class="na-body">${righe}${off ? "" : `<button class="btn sm" data-nundo="${i}">${svg("redo")}Annulla</button>`}</div></details>`;
+  return `<details class="nauto${off ? " off" : ""}"><summary>${svg(off ? "redo" : "note")}<b>${off ? "Modifica annullata" : n.parziale ? "Nota aggiornata solo in parte" : "Nota aggiornata"}</b>${svg("chev")}</summary><div class="na-body">${righe}${n.parziale && !off ? `<p class="na-parz">${esc(n.parziale)}. Il resto è qui nella chat: puoi salvarlo tu nella nota.</p>` : ""}${off ? "" : `<button class="btn sm" data-nundo="${i}">${svg("redo")}Annulla</button>`}</div></details>`;
 }
 function legaThread() {
   const t = $("thread"); if (!t) return;
@@ -1103,14 +1223,14 @@ function legaThread() {
     if (b.dataset.redo !== undefined) { A.chat.messages.pop(); return genera(A.chat); }
     if (b.dataset.nundo !== undefined) return annullaNota(m("nundo"));
     if (b.dataset.prop) {
-      const msg = m("mi"), p = msg.proposte[+b.dataset.pk];
+      const msg = m("mi"), p = msg.proposte[+b.dataset.pk], chat = A.chat, wid = A.wid;
       if (b.dataset.prop === "scarta") p.stato = "scartata";
       else {
         if (p.tipo === "rimuovi_fonte" && !await ask(`Togliere «${p.nome}»? Finisce nella cartella _rimosse sul Mac.`, "Togli", true)) return;
-        try { await api("POST", `workspace/${A.wid}/applica`, p); p.stato = "applicata"; toast("Fatto"); caricaFonti(); }
+        try { await api("POST", `workspace/${wid}/applica`, p); p.stato = "applicata"; toast("Fatto"); if (A.wid === wid) caricaFonti(); }
         catch (err) { p.stato = "errore"; p.errore = err.message; toast(err.message, true); }
       }
-      salvaChat(A.chat); disegnaThread();
+      salvaChat(chat, wid); if (A.chat === chat) disegnaThread();
     }
   };
 }
@@ -1243,25 +1363,26 @@ async function invia() {
     A.chat = { id: Math.random().toString(36).slice(2, 10), title: (text || "Foto").slice(0, 60), created: Date.now(), updated: Date.now(), messages: [], telefono: true };
     A.chats.unshift(A.chat); history.pushState({ v: "chat" }, "");
   }
-  const foto = A.foto, pins = A.pins;
+  const foto = A.foto, pins = A.pins, chat = A.chat, wid = A.wid;      // da qui ci sono attese: tutto resta su questa chat
   A.foto = []; A.pins = [];
   const vecchia = msgModApplica(A.chat);                // «Modifica e rimanda»: la domanda vecchia e la sua risposta escono
   const msg = { role: "user", content: text || (pins.length ? "Leggi la fonte indicata e dimmi in breve cosa contiene." : "Cosa vedi in questa immagine?"), imgs: [], t: Date.now() };
   if (pins.length) msg.pins = pins;
   if (vecchia?.imgs?.length) msg.imgs.push(...vecchia.imgs);
-  A.chat.messages.push(msg);
+  chat.messages.push(msg);
+  A.busy = true; salvaChat(chat, wid);                  // la domanda è al sicuro prima di tutto il resto
   $("input").value = ""; autosize();
   disegnaThread(); disegnaComposer(); scorri();
   for (const f of foto) {
-    try { const r = await api("POST", `workspace/${A.wid}/carica?dove=allegati&nome=foto.jpg`, null, { corpo: new Uint8Array(await f.blob.arrayBuffer()), ct: "image/jpeg" }); msg.imgs.push(r.file); blobs.set(`workspace/${A.wid}/${r.file}`, f.url); }
+    try { const r = await api("POST", `workspace/${wid}/carica?dove=allegati&nome=foto.jpg`, null, { corpo: new Uint8Array(await f.blob.arrayBuffer()), ct: "image/jpeg" }); msg.imgs.push(r.file); blobs.set(`workspace/${wid}/${r.file}`, f.url); }
     catch (e) { toast("Foto non inviata: " + e.message, true); }
   }
-  genera(A.chat, foto.map((f) => f.b64));
+  genera(chat, foto.map((f) => f.b64), wid);
 }
 
 // ================================================================ la risposta (come generate() della pagina del Mac, solo cloud)
-async function genera(chat, freshImages) {
-  const model = modello(), info = minfo(model), wid = A.wid, w = ws();
+async function genera(chat, freshImages, wid = A.wid) {
+  const model = modello(), info = minfo(model), w = A.wss.find((x) => x.id === wid) || ws(), speciale = !A.wss.some((x) => x.id === wid);
   const lastUser = [...chat.messages].reverse().find((m) => m.role === "user");
   const reply = { role: "assistant", content: "", model, phase: "", t: Date.now() };
   const wantWeb = A.srv?.web_motore !== "spento";        // il web è uno strumento: il modello cerca solo quando serve
@@ -1276,13 +1397,13 @@ async function genera(chat, freshImages) {
       + "Se le fonti non bastano dillo chiaramente, poi rispondi con quello che sai distinguendo ciò che viene dalle fonti da ciò che è conoscenza generale. "
       + "Non inventare numeri, date o nomi." + (wantWeb ? " Se ti servono informazioni dal web hai lo strumento cerca_web: usalo solo quando serve davvero (prezzi, schede tecniche, manuali, notizie), scrivi tu una ricerca breve e precisa, e cita con un link Markdown le pagine che usi." : "");
     const users = chat.messages.filter((m) => m.role === "user").slice(-2).map((m) => m.content);
-    const tools = !isSpecial() && info?.strumenti !== false;
+    const tools = !speciale && info?.strumenti !== false;
     if (tools) system += `\n\nPuoi usare gli strumenti sui file del workspace «${w.nome}»: elenca_fonti, leggi_fonte (testo intero), cerca_fonti; `
       + "e puoi PROPORRE crea_documento, modifica_documento (solo testi .md .txt .csv), rinomina_fonte, rimuovi_fonte. "
       + "Le proposte compaiono all'utente con un'anteprima e si eseguono solo se lui preme «Applica»: non dire mai che una modifica è fatta. "
       + "Usa gli strumenti quando l'utente chiede di creare, cambiare, riordinare o togliere file, o quando gli estratti non bastano. "
       + "La nota del workspace non si cambia con questi strumenti: si aggiorna da sola dopo ogni risposta.";
-    if (!isSpecial()) {
+    if (!speciale) {
       reply.phase = "cerco nelle fonti…"; ridisegna();
       const ctx = await api("POST", `workspace/${wid}/contesto`, { domanda: users.join("\n"), k: 6, nota_max: 80000 });
       reply.fonti = ctx.estratti.map((e) => ({ fonte: e.fonte, nome: e.nome, pagina: e.pagina, tipo: e.tipo, testo: e.testo.slice(0, 600) }));
@@ -1303,7 +1424,7 @@ async function genera(chat, freshImages) {
     // si riallegano (testo e immagini) solo le fonti citate nelle ultime 3 domande: quelle di giorni fa costavano
     // decine di migliaia di token a ogni messaggio. Le vecchie restano una riga col nome, e si possono rileggere.
     const recenti = new Set(chat.messages.filter((m) => m.role === "user").slice(-3).flatMap((m) => (m.pins || []).map((p) => p.fonte)));
-    if (pinned.length && !isSpecial()) {
+    if (pinned.length && !speciale) {
       reply.phase = "leggo le fonti indicate…"; ridisegna();
       let budget = 150000;
       for (const p of pinned) {
@@ -1342,7 +1463,7 @@ async function genera(chat, freshImages) {
     }
     history.unshift({ role: "system", content: system });
     reply.phase = "chiedo a " + shortName(model) + "…"; ridisegna();
-    const body = { model, messages: history, stream: true, think: false, web: wantWeb, strumenti: tools ? wid : undefined, mino: isSpecial() ? undefined : wid, options: { temperature: 0.6, num_predict: 32000 } };
+    const body = { model, messages: history, stream: true, think: false, web: wantWeb, strumenti: tools ? wid : undefined, mino: speciale ? undefined : wid, options: { temperature: 0.6, num_predict: 32000 } };
     let buf = "";
     const w2 = await Tunnel.chiama("POST", "openrouter/chat", { corpo: body, segnale: A.ctrl.signal, attesa: 180e3, onPezzo: (testo) => {
       buf += testo;
@@ -1370,7 +1491,7 @@ async function genera(chat, freshImages) {
   }
   delete reply.phase;
   A.busy = false; A.ctrl = null; chat.updated = Date.now();
-  if (notaAutoOn(model) && wid === A.wid && !reply.error && reply.content.trim() && !reply.content.endsWith("*(interrotta)*")) autoNota(chat, reply, wid);
+  if (!speciale && notaAutoOn(model) && !reply.error && reply.content.trim() && !reply.content.endsWith("*(interrotta)*")) autoNota(chat, reply, wid);
   if (!reply.error && reply.content.trim() && !reply.content.endsWith("*(interrotta)*")) cercaRimandi(chat, reply, wid);
   salvaChat(chat, wid);
   if (A.chat === chat) { disegnaThread(); disegnaComposer(); }
@@ -1390,7 +1511,7 @@ async function autoNota(chat, reply, wid) {
   reply.notaAuto = { stato: "controllo" }; aggiornaMsg(chat, reply);
   try {
     const r = await api("POST", `workspace/${wid}/nota/auto`, { domanda: prima?.content || "", risposta: reply.content, contesto, chat: chat.id, pos: chat.messages.indexOf(reply) });
-    if (r.modifiche.length) { reply.notaAuto = { stato: "fatto", modifiche: r.modifiche }; A.nota = null; navigator.vibrate?.([10, 60, 10]); }
+    if (r.modifiche.length || r.parziale) { reply.notaAuto = { stato: "fatto", modifiche: r.modifiche, parziale: r.parziale }; A.nota = null; navigator.vibrate?.([10, 60, 10]); }
     else delete reply.notaAuto;
   } catch (e) { reply.notaAuto = { stato: "errore", errore: e.message }; }
   salvaChat(chat, wid); aggiornaMsg(chat, reply);
@@ -1401,80 +1522,94 @@ function aggiornaMsg(chat, m) {
   if (row) row.outerHTML = msgHtml(m, i);
 }
 async function annullaNota(m) {
-  const inv = [];
+  const inv = [], chat = A.chat, wid = A.wid;         // mentre il Mac risponde puoi aver aperto altro: vale dov'eri
   for (const x of [...m.notaAuto.modifiche].reverse()) {
     if (x.op === "aggiungi") inv.push(...x.righe.map((r) => ({ op: "elimina", vecchia: r })));
     else if (x.op === "sostituisci") inv.push({ op: "sostituisci", vecchia: x.nuova, nuova: x.vecchia });
     else inv.push({ op: "aggiungi", sezione: x.sezione, righe: [x.vecchia] });
   }
-  try { await api("POST", `workspace/${A.wid}/nota/modifiche`, { modifiche: inv }); m.notaAuto.stato = "annullato"; A.nota = null; salvaChat(A.chat); aggiornaMsg(A.chat, m); toast("Modifica alla nota annullata"); }
+  try { await api("POST", `workspace/${wid}/nota/modifiche`, { modifiche: inv }); m.notaAuto.stato = "annullato"; if (A.wid === wid) A.nota = null; salvaChat(chat, wid); aggiornaMsg(chat, m); toast("Modifica alla nota annullata"); }
   catch (e) { toast(e.message, true); }
 }
-// Salvataggio con ripresa: se il broker perde un pezzo o il Mac dorme, la chat resta «da salvare» e riprovo
-// (dopo 5 s, poi sempre più di rado, e ogni volta che torni sull'app) finché il Mac non conferma.
-const daSalvare = new Map();          // chat.id → { chat, wid, prove, timer }
-function salvaChat(chat, wid = A.wid) {
-  const d = daSalvare.get(chat.id) || { prove: 0 };
-  clearTimeout(d.timer);
-  Object.assign(d, { chat, wid }); daSalvare.set(chat.id, d);
-  if (d.inCorso) { d.ancora = true; return; }          // ne parte uno solo per volta: quello dopo porta la versione nuova
-  d.inCorso = true;
-  chatManda(chat, (corpo) => api("POST", `workspace/${wid}/chats/${encodeURIComponent(chat.id)}/cambia`, corpo)).then((r) => {
-    // il Mac aveva scritto nella stessa chat: è arrivata anche la sua parte
-    if (r.chat && A.chat === chat && !A.busy) disegnaThread();
-    if (d.prove) toast("Chat salvata sul Mac");
-    d.prove = 0; d.inCorso = false;
-    if (d.ancora) { d.ancora = false; salvaChat(d.chat, d.wid); } else daSalvare.delete(chat.id);
-  }).catch(() => {
-    d.inCorso = false; d.ancora = false; d.prove++;
-    if (d.prove === 1) toast("Chat non ancora salvata sul Mac: riprovo da solo", true);
-    d.timer = setTimeout(() => salvaChat(d.chat, d.wid), Math.min(60e3, 5e3 * 2 ** (d.prove - 1)));
-  });
+// I salvataggi (uno per volta per chat, ripetuti finché il Mac non conferma) sono in comune.js, uguali al Mac.
+const salvaChat = (chat, wid = A.wid) => Salvataggi.salva(chat, wid);
+Salvataggi.casa = {
+  invia: (wid, id, corpo) => api("POST", `workspace/${wid}/chats/${encodeURIComponent(id)}/cambia`, corpo),
+  arrivata: (chat, wid, r, guarita) => {
+    if (guarita) toast("Chat salvata sul Mac");
+    if (A.wid !== wid) return;
+    if (r.cancellata) { A.chats = A.chats.filter((c) => c !== chat); if (A.chat !== chat && A.tab === "chat" && !A.chat) disegnaChats(); return; }
+    if (r.chat && A.chat === chat && !A.busy) disegnaThread();        // il Mac aveva scritto nella stessa chat: è arrivata anche la sua parte
+  },
+  fallita: () => toast("Chat non ancora salvata sul Mac: riprovo da solo", true),
+  stato: () => dipingiSalvataggi(),
+};
+// in alto, sotto il nome del workspace: si vede solo quando il salvataggio tarda o non riesce
+function dipingiSalvataggi() {
+  const el = $("salvaStato"); if (!el) return;
+  const s = Salvataggi.stato(), n = Salvataggi.voci.size;
+  el.className = "salva-stato " + s; el.hidden = s !== "errore";
+  if (s === "errore") { el.innerHTML = `${svg("redo")}<span>${n === 1 ? "Una chat non è ancora sul Mac" : `${n} chat non sono ancora sul Mac`}</span><b>Riprova</b>`; el.onclick = () => Salvataggi.riprova(); }
 }
-function risalvaTutto() { for (const d of daSalvare.values()) if (!d.inCorso) salvaChat(d.chat, d.wid); }
 // torni sull'app dopo aver scritto dal Mac: ricarico le chat del workspace aperto
 async function ricaricaChats() {
   const wid = A.wid;
   if (!wid || A.busy || !A.sec) return;
   const srv = await api("GET", `workspace/${wid}/chats`).catch(() => null);
   if (!srv || A.wid !== wid || A.busy) return;
-  const mie = new Map(A.chats.map((c) => [c.id, c]));
-  const daRimandare = [];
-  A.chats = srv.map((s) => {
-    const c = mie.get(s.id); if (!c) return chatVista(s);
-    if ((c.rev || 0) !== (s.rev || 0) || c.messages.length > (s.messages || []).length) {
-      adottaChat(c, s);
-      if (c.messages.length > (s.messages || []).length) daRimandare.push(c);   // qui ci sono messaggi che il Mac non ha
-    }
-    return c;
-  })
-    .sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  A.chats = Salvataggi.unisci(wid, srv, A.chats).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   if (A.chat && !A.chats.includes(A.chat)) A.chat = A.chats.find((c) => c.id === A.chat.id) || A.chat;
-  daRimandare.forEach((c) => salvaChat(c, wid));
   if (A.tab === "chat") { if (A.chat) { disegnaThread(); } else disegnaTab(); }
 }
 
 // ================================================================ nota
+// Quello che scrivi sta in Bozze (comune.js), per workspace. Sul telefono la bozza si conserva chiusa come gli appunti
+// della coda: si rilegge solo a telefono sbloccato, in chiaro non ci va mai.
+Bozze.casa = {
+  coda: Promise.resolve(),
+  salva: (wid, corpo) => api("PUT", `workspace/${wid}/nota`, corpo),
+  rileggi: (wid) => api("GET", `workspace/${wid}/nota`),
+  tieni(wid, b) {
+    this.coda = this.coda.then(async () => {                // in fila: una bozza chiusa non deve tornare per una scrittura in ritardo
+      const c = await caches.open("mmt-bozze"), k = "bozza/" + encodeURIComponent(wid);
+      if (!b) await c.delete(k); else if (Busta.pronta()) await c.put(k, new Response(new Blob([await Busta.sigilla(b)])));
+    }).catch(() => {});
+  },
+  async prendi(wid) {
+    try { const r = await (await caches.open("mmt-bozze")).match("bozza/" + encodeURIComponent(wid)); return r ? await Busta.dissigilla(await r.arrayBuffer(), A.sec) : null; } catch { return null; }
+  },
+};
 async function disegnaNota() {
-  const c = $("corpo");
+  const c = $("corpo"), wid = A.wid, qui = () => A.wid === wid && A.tab === "nota";
   if (!A.nota) {
-    c.innerHTML = `<div class="nota"><div class="sk-lines"><i></i><i></i><i></i><i></i></div></div>`;
-    try { A.nota = await api("GET", `workspace/${A.wid}/nota`); } catch (e) { c.innerHTML = `<p class="vuoto">${esc(e.message)}</p>`; return; }
-    if (A.tab !== "nota") return;
+    if (!Bozze.aperta(wid)) c.innerHTML = `<div class="nota"><div class="sk-lines"><i></i><i></i><i></i><i></i></div></div>`;
+    try { const [n] = await Promise.all([api("GET", `workspace/${wid}/nota`), Bozze.riprendi(wid)]); if (A.wid === wid) A.nota = n; }
+    catch (e) { if (qui() && !Bozze.aperta(wid)) c.innerHTML = `<p class="vuoto">${esc(e.message)}</p>`; return; }
+    if (!qui()) return;
   }
-  if (A.notaEdit) {
-    c.innerHTML = `<div class="nota edit"><textarea id="notaTxt" spellcheck="true">${esc(A.nota.testo)}</textarea>
+  const b = Bozze.di(wid);
+  if (Bozze.aperta(wid)) {
+    if ($("notaTxt")?.dataset.ws === wid) return notaStatoScrittura();          // la stai già scrivendo: il testo non si ridisegna sotto le dita
+    c.innerHTML = `<div class="nota edit"><textarea id="notaTxt" data-ws="${esc(wid)}" spellcheck="true" aria-label="Testo della nota">${esc(b.testo)}</textarea>
+      <p class="salva-stato" id="noteStato" role="status"></p>
       <div class="row2 sticky"><button class="btn" id="nAnn">Annulla</button><button class="btn main" id="nSalva">${svg("ok")}Salva</button></div></div>`;
-    $("nAnn").onclick = () => { A.notaEdit = false; disegnaNota(); };
-    $("nSalva").onclick = async () => {
-      try { A.nota = await api("PUT", `workspace/${A.wid}/nota`, { testo: $("notaTxt").value }); A.notaEdit = false; toast("Nota salvata · la precedente resta tra le versioni"); disegnaNota(); }
-      catch (e) { toast(e.message, true); }
+    $("notaTxt").oninput = (e) => { Bozze.scrivi(wid, e.target.value); notaStatoScrittura(); };
+    $("nAnn").onclick = async () => {
+      if (Bozze.sporca(wid) && !await ask("Butto quello che hai scritto? La nota resta com'era.", "Butta", true)) return;
+      Bozze.chiudi(wid); if (qui()) { c.innerHTML = ""; disegnaNota(); }
     };
+    $("nSalva").onclick = () => salvaNota(wid);
+    notaStatoScrittura();
     return;
   }
   c.innerHTML = `<div class="nota"><div class="nhead"><span>${svg("note")}aggiornata ${ago(A.nota.aggiornata)}</span><span class="nhead-b"><button class="btn sm" id="nReg">${svg("layers")}Registri</button><button class="btn sm" id="nEdit">${svg("edit")}Modifica</button></span></div>
-    <article class="md carta" id="memCorpo">${A.nota.testo.trim() ? (A.mem?.agg === A.nota.aggiornata ? "" : renderMd(A.nota.testo)) : '<p class="vuoto">La nota è vuota. Scrivi in chat cosa ricordare («annota che…») e si riempie da sola.</p>'}</article></div>`;
-  $("nEdit").onclick = () => { A.notaEdit = true; disegnaNota(); };
+    ${A.nota.ricerca_errore ? `<div class="bozza-avviso">${svg("note")}<span><b>La nota è salvata, ma la ricerca non l'ha ancora letta</b></span><button class="btn sm" id="nRicerca">Riprova</button></div>` : ""}${b ? bozzaAvviso(b) : ""}<article class="md carta" id="memCorpo">${A.nota.testo.trim() ? (A.mem?.agg === A.nota.aggiornata ? "" : renderMd(A.nota.testo)) : '<p class="vuoto">La nota è vuota. Scrivi in chat cosa ricordare («annota che…») e si riempie da sola.</p>'}</article></div>`;
+  $("nEdit").onclick = () => { Bozze.apri(wid, A.nota); disegnaNota(); };
+  if ($("nRicerca")) $("nRicerca").onclick = async () => { await api("POST", `workspace/${wid}/fonti/nota/rifai`, {}).catch((e) => toast(e.message, true)); setTimeout(() => { if (qui()) memRicarica(); }, 2500); };
+  if (b) {
+    c.querySelector("[data-bz=su]").onclick = () => { b.aperta = true; disegnaNota(); };
+    c.querySelector("[data-bz=via]").onclick = async () => { if (await ask("Scarto la bozza? La nota resta com'è.", "Scarta", true)) { Bozze.chiudi(wid); if (qui()) disegnaNota(); } };
+  }
   $("nReg").onclick = () => registroSheet();
   if (A.nota.testo.trim()) memDisegna();
 }
@@ -1487,7 +1622,7 @@ async function memDisegna() {
     A.mem = { agg, wid, d };
   }
   const dis = () => {
-    const c = $("memCorpo"); if (!c || A.wid !== wid || A.tab !== "nota" || A.notaEdit || !A.mem.d.argomenti.length) return;
+    const c = $("memCorpo"); if (!c || A.wid !== wid || A.tab !== "nota" || Bozze.aperta(wid) || !A.mem.d.argomenti.length) return;
     c.classList.add("mem-carta");
     c.innerHTML = memHtml(A.mem.d, A.lente || "argomenti");
     memLega(c, { lente: (l) => { A.lente = l; dis(); $("corpo").scrollTop = 0; }, fatto: memFatto, cosa: memCosa });
@@ -1507,6 +1642,31 @@ const memApri = {
   },
   altrove: async (ws, id) => { closeSheet(); history.back(); setTimeout(async () => { await apriWs(ws, "nota"); memCosa(id); }, 350); },
 };
+function notaStatoScrittura() {
+  const el = $("noteStato"), b = Bozze.di(A.wid); if (!el || !b) return;
+  const altra = b.rev && A.nota?.rev && A.nota.rev !== b.rev;
+  el.className = "salva-stato" + (b.errore ? " errore" : "");
+  el.textContent = b.inCorso ? "Salvataggio…" : b.errore ? "Non salvata: il testo è qui, riprova" : altra ? "Intanto la nota è cambiata: salvando vedi le differenze" : Bozze.sporca(A.wid) ? "Da salvare" : "";
+  $("nSalva").disabled = !!b.inCorso; $("notaTxt").readOnly = !!b.inCorso;
+}
+async function salvaNota(wid) {
+  const b = Bozze.di(wid); if (!b || b.inCorso) return;
+  const arrivata = (n) => { if (A.wid !== wid) return; A.nota = n; A.mem = null; if (A.tab === "nota") { if (!Bozze.aperta(wid)) $("corpo").innerHTML = ""; disegnaNota(); } };
+  b.errore = "";
+  const p = Bozze.salva(wid); if (A.wid === wid) notaStatoScrittura();
+  let r;
+  try { r = await p; } catch (e) { b.errore = e.message; toast("Nota non salvata: " + e.message, true); return notaStatoScrittura(); }
+  if (!r) return;
+  if (r.ok) { toast("Nota salvata"); return arrivata(r.ok); }
+  if (A.wid !== wid) return toast("La nota dell'altro workspace è cambiata mentre la salvavi: la bozza è ancora lì", true);
+  arrivata(r.conflitto);
+  notaConflitto(b, r.conflitto, {
+    mostra: (html) => sheet(`<div class="cf">${html}</div>`, "tall"),
+    chiudi: () => closeSheet(),
+    salva: (testo) => { Bozze.metti(wid, testo, r.conflitto); if (A.wid === wid && A.tab === "nota") { $("corpo").innerHTML = ""; disegnaNota(); } salvaNota(wid); },
+    scarta: () => { Bozze.chiudi(wid); arrivata(r.conflitto); toast("Tenuta quella del Mac"); },
+  });
+}
 async function memRicarica() { A.nota = null; A.mem = null; if (A.tab === "nota") await disegnaNota(); caricaAvvisi?.(); }
 async function memFatto(id, w) {                        // w: un altro workspace (quando lo apre Mino)
   const wid = w || A.wid, memApri = memApriDi(wid), s = sheet(`<div id="memFoglio"><div class="sk-lines"><i></i><i></i><i></i></div></div>`, "tall");
@@ -1631,20 +1791,19 @@ function disegnaListaFonti() {
   caricaImmagini(el);
 }
 async function manda(files) {
-  const lista = [...files]; if (!lista.length) return;
+  const lista = [...files], male = [], wid = A.wid; if (!lista.length) return;   // il workspace è quello di quando le hai scelte
   for (const f of lista) {
-    const t = document.createElement("div"); t.className = "toast up"; t.innerHTML = `<span class="spin"></span>Mando «${esc(f.name)}»…`; $("toasts").appendChild(t);
+    const k = { cosa: "carico" }, di = lista.length > 1 ? ` (${lista.indexOf(f) + 1} di ${lista.length})` : ""; toast(`Mando «${f.name}»${di}…`, false, { ...k, lavoro: true });
     try {
       const foto = f.type.startsWith("image/");
       const dati = foto ? await toJpeg(f, 2400) : null;
       const corpo = new Uint8Array(await (foto ? dati.blob : f).arrayBuffer());
       const nome = foto ? f.name.replace(/\.(heic|heif|png|webp)$/i, ".jpg") : f.name;
-      await api("POST", `workspace/${A.wid}/carica?nome=${encodeURIComponent(nome)}`, null, { corpo, ct: f.type || "application/octet-stream", attesa: 180e3 });
-      t.innerHTML = `${svg("ok")}Arrivata: la leggo e la catalogo`; t.className = "toast";
-    } catch (e) { t.textContent = "Non inviata: " + e.message; t.className = "toast bad"; }
-    setTimeout(() => t.remove(), 3500);
+      await api("POST", `workspace/${wid}/carica?nome=${encodeURIComponent(nome)}`, null, { corpo, ct: f.type || "application/octet-stream", attesa: 180e3 });
+      toast(lista.length > 1 ? `${lista.indexOf(f) + 1 - male.length} di ${lista.length} arrivate: le leggo e le catalogo` : "Arrivata: la leggo e la catalogo", false, k);
+    } catch (e) { male.push(f.name); toast(`«${f.name}» non inviata: ${e.message}`, true, { cosa: "carico-" + f.name }); }
   }
-  caricaFonti();
+  if (A.wid === wid) caricaFonti();
 }
 async function apriFonte(f, wid) {
   if (!f) return;
@@ -1734,4 +1893,7 @@ function avvio() {
 if ("serviceWorker" in navigator && location.protocol === "https:" && !NATIVO.app) navigator.serviceWorker.register("sw.js").catch(() => {});
 avvio();
 controllaVersione();
-addEventListener("mmt-condiviso", () => { if (A.sec && A.macOk) condivisoInArrivo().then((c) => { if (c) annotaSheet(c); }); });
+addEventListener("mmt-condiviso", () => { if (A.sec && A.macOk && !$("sheet").classList.contains("open")) apriCondivisa(); else dipingiAttesa(); });
+const condivisionePersa = () => toast("Non sono riuscito a prendere quello che hai condiviso: forse il telefono è senza spazio. Riprova dall'altra app", true);
+addEventListener("mmt-condiviso-persa", condivisionePersa);
+if (/[?&]condivisione=persa/.test(location.search)) { history.replaceState(null, "", location.pathname + location.hash); setTimeout(condivisionePersa, 600); }

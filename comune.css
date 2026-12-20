@@ -299,3 +299,45 @@ details.web-altri .lista { display: flex; flex-wrap: wrap; gap: 8px; }
 .av-altri .av-tit { color: var(--muted); font-size: 12.5px; }
 .av-altri .av-t b { font-size: .94em; }
 [data-stile="tech"] .av-qui { border-radius: 8px; }
+
+/* stato dei salvataggi e conflitti della nota */
+.salva-stato { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.salva-stato[hidden] { display: none; }
+.salva-stato.ok { color: var(--ok); }
+.salva-stato.errore { color: var(--danger, var(--bad)); }
+.salva-stato svg { width: 14px; height: 14px; flex: none; }
+.bozza-avviso { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin: 0 0 14px; border: 1px solid color-mix(in srgb, var(--ws) 45%, var(--line)); border-radius: calc(12px * var(--rs, 1)); background: color-mix(in srgb, var(--ws) 8%, var(--panel)); }
+.bozza-avviso > svg { width: 18px; height: 18px; flex: none; }
+.bozza-avviso span { flex: 1; min-width: 150px; display: flex; flex-direction: column; }
+.bozza-avviso small { color: var(--muted); font-size: 12.5px; }
+.cf-testa h2 { margin: 0 0 4px; font-size: 18px; }
+.cf-testa p, .cf-dice { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
+.cf-scelte { display: flex; gap: 2px; margin: 14px 0 10px; padding: 3px; border-radius: calc(11px * var(--rs, 1)); background: var(--panel-2, var(--panel)); border: 1px solid var(--line); }
+.cf-scelte button { flex: 1; min-height: 38px; padding: 6px 8px; border: 0; border-radius: calc(8px * var(--rs, 1)); background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; }
+.cf-scelte button[aria-checked="true"] { background: var(--ws); color: var(--on-ws, #fff); }
+.cf-diff { margin: 10px 0 14px; padding: 12px 14px; max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: calc(12px * var(--rs, 1)); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.5; }
+.cf-piede { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+[role="dialog"]:focus { outline: none; }
+.salva-stato button { border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; padding: 2px 4px; display: inline-flex; align-items: center; gap: 4px; }
+
+/* ---------- avvisi che passano (toast in comune.js): stanno sopra i comandi, o fuori dal foglio aperto. Il posto lo mette avvisiPosto() */
+#toasts { position: fixed; left: 0; right: 0; z-index: 90; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 12px; pointer-events: none; }
+.toast { display: flex; align-items: center; gap: 10px; box-sizing: border-box; max-width: min(100%, 520px); min-height: 42px; padding: 9px 14px; border: 1px solid var(--line); border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 9%, var(--panel)); color: var(--text); font-size: 13.5px; font-weight: 600; line-height: 1.35; box-shadow: 0 8px 28px rgba(0, 0, 0, .34); animation: avv-su .22s; transition: opacity .28s, transform .28s; }
+.toast > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.toast > svg { width: 17px; height: 17px; flex: none; color: var(--ok); }
+.toast > em { flex: none; padding: 1px 7px; border-radius: 99px; background: color-mix(in srgb, currentColor 16%, transparent); font-style: normal; font-size: 12px; font-variant-numeric: tabular-nums; }
+.toast > .gira { width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; opacity: .8; animation: avv-gira .8s linear infinite; }
+.toast > button { flex: none; pointer-events: auto; min-height: 30px; margin: -3px -7px -3px 4px; padding: 5px 12px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--text) 16%, transparent); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.toast.scelta { border-color: color-mix(in srgb, var(--acc, var(--ws)) 65%, var(--line)); }
+.toast.scelta > svg { color: var(--muted); }
+.toast.bad { pointer-events: auto; cursor: pointer; border-color: transparent; background: #8f2d25; color: #fff; } .toast.bad > svg { color: inherit; }
+.toast.via { opacity: 0; transform: translateY(8px); }
+#toasts.stretto .toast:not(:last-child) { display: none; }      /* fuori dal foglio c'è posto per uno: vale l'ultimo */
+#toasts.stretto .toast > span { -webkit-line-clamp: 2; }
+[data-stile="tech"] .toast { border-radius: 8px; } [data-stile="tech"] .toast > button { border-radius: 5px; }
+@keyframes avv-su { from { opacity: 0; transform: translateY(10px); } }
+@keyframes avv-gira { to { transform: rotate(360deg); } }
+@media (pointer: coarse) { .toast > button { min-height: 36px; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+.na-parz { margin: 8px 0 4px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
