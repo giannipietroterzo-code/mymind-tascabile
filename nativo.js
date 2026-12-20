@@ -85,27 +85,53 @@ const NATIVO = (() => {
   N.App?.addListener?.("appUrlOpen", (e) => link(e?.url));
 
   // —— condivisi: dal plugin alla cache «mmt-condiviso», come fa il service worker sul web ——
-  // Il plugin li tiene sul disco finché qui non si conferma, uno per uno: se la cache non ce la fa, restano di là e ci si riprova.
-  let presa = Promise.resolve();
+  // Il plugin li tiene sul disco finché qui non si conferma, uno per uno. Si conferma solo una condivisione intera: ogni foto
+  // letta senza errori, lunga quanto dice il plugin e riletta dalla cache. Se no di qua si toglie il pezzo e si riprova:
+  // dopo poco, e ogni volta che l'app torna davanti. «messe»: quelle già salvate. Ognuna si
+  // ricorda finché il plugin non dice che non c'è più: un elenco a metà, o una scheda che adesso non si legge, non bastano.
+  const MESSE = "mmt-condivise-messe";
+  const messe = () => { try { return JSON.parse(localStorage.getItem(MESSE)) || []; } catch { return []; } };
+  const ricorda = (ids) => { try { localStorage.setItem(MESSE, JSON.stringify(ids)); } catch { /* senza posto: al massimo una torna una volta in più */ } };
+  const metti = async (x) => {
+    const c = await caches.open("mmt-condiviso"), qui = `condivisa-${x.id}/`, fatti = [];
+    const scrivi = async (nome, corpo, tipo) => {
+      const b = new Blob([corpo]); fatti.push(qui + nome);
+      await c.put(qui + nome, new Response(b, { headers: { "Content-Type": tipo } }));
+      if ((await (await c.match(qui + nome))?.blob())?.size !== b.size) throw new Error("non salvata intera");
+    };
+    try {
+      let n = 0;
+      for (const f of x.foto || []) {
+        const r = await fetch(C.convertFileSrc(f.percorso)), b = r.ok && await r.blob();
+        if (!b || !b.size || f.byte && b.size !== f.byte) throw new Error("foto non letta intera");
+        await scrivi("foto-" + n++, b, f.tipo || b.type || "image/jpeg");
+      }
+      await scrivi("meta", JSON.stringify({ testo: x.testo || "", avvisi: x.avvisi || [], t: Date.now() }), "application/json");
+    } catch (e) { for (const k of fatti) await c.delete(k).catch(() => {}); throw e; }
+  };
+  let presa = Promise.resolve(), riprova = null, giri = 0, detto = false;
   const prendi = () => (presa = presa.then(async () => {
+    clearTimeout(riprova);
     const r = await N.Condivisi?.prendi().catch(() => null);
+    const ci = r?.presenti || [], lette = (r?.condivisioni || []).map((x) => x.id);
+    if (r?.completo && messe().some((id) => !ci.includes(id))) ricorda(messe().filter((id) => ci.includes(id)));
+    let indietro = ci.some((id) => !lette.includes(id) && !messe().includes(id));      // c'è, ma adesso non si legge
     for (const x of r?.condivisioni || []) {
-      try {
-        const c = await caches.open("mmt-condiviso"), qui = `condivisa-${x.id}/`, avvisi = [...(x.avvisi || [])];
-        let n = 0;
-        for (const f of x.foto || []) {
-          const b = await fetch(C.convertFileSrc(f.percorso)).then((y) => y.blob());
-          if (!b.size) { avvisi.push("Una foto è arrivata vuota."); continue; }
-          await c.put(qui + "foto-" + n++, new Response(b, { headers: { "Content-Type": f.tipo || b.type || "image/jpeg" } }));
-        }
-        await c.put(qui + "meta", new Response(JSON.stringify({ testo: x.testo || "", avvisi, t: Date.now() }), { headers: { "Content-Type": "application/json" } }));
-        await N.Condivisi.pulisci({ id: x.id });
+      if (!messe().includes(x.id)) {
+        try { await metti(x); } catch { indietro = true; continue; }
+        ricorda([...messe(), x.id]);
         dispatchEvent(new Event("mmt-condiviso"));
-      } catch { dispatchEvent(new Event("mmt-condiviso-persa")); }
+      }
+      await N.Condivisi.pulisci({ id: x.id }).catch(() => {});
     }
-  }));
+    if (indietro && !detto) dispatchEvent(new Event("mmt-condiviso-indietro"));      // una volta, non a ogni ritorno sull'app
+    detto = indietro;
+    if (!indietro && r?.completo) { giri = 0; return; }      // senza elenco, o a metà, si riprova in silenzio: non si sa se c'è qualcosa
+    if (++giri < 5) riprova = setTimeout(prendi, 2000 * giri);
+  }).catch(() => {}));
   prendi();
   N.Condivisi?.addListener?.("arrivato", prendi);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { giri = 0; prendi(); } });
   N.Condivisi?.addListener?.("persa", () => dispatchEvent(new Event("mmt-condiviso-persa")));      // non c'era posto nemmeno sul disco
   return N;
 })();

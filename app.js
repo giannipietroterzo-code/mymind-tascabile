@@ -153,7 +153,7 @@ const WEB_RE = /\b(cerca|cercami|guarda|controlla)\b.{0,30}\b(web|internet|onlin
 // ---------------------------------------------------------------- versione e aggiornamento automatico
 // strumenti/pubblica-tascabile.sh alza VERSIONE qui, in versione.json e in sw.js. L'app confronta la sua con quella pubblicata:
 // se è bloccata si ricarica subito; se è aperta non ti chiede il PIN a metà lavoro, aspetta il prossimo blocco (o un tocco).
-const VERSIONE = "1.87";
+const VERSIONE = "1.88";
 let nuovaVersione = null;
 async function controllaVersione() {
   if (location.protocol !== "https:" && !/^localhost$|^127\./.test(location.hostname)) return;
@@ -824,8 +824,9 @@ const Condivise = {
         else if (nome === "testo") Object.assign(v, { intera: true, testo: await (await c.match(req)).text() });      // messa da una versione fino alla 1.86
         else v.foto++;
       }
-      // senza scheda: la sta ancora scrivendo, oppure si è interrotta (dopo due minuti si mostra quello che c'è)
-      return [...per.values()].filter((v) => v.intera || v.sid === "prima" || Date.now() - parseInt(v.sid) > 120e3).sort((a, b) => a.sid === "prima" ? -1 : b.sid === "prima" ? 1 : a.sid.localeCompare(b.sid));
+      // senza scheda: la sta ancora scrivendo, oppure si è interrotta (dopo due minuti si mostra quello che c'è). Nell'app Android
+      // no: l'intera ce l'ha ancora il plugin, e la rimette lui
+      return [...per.values()].filter((v) => v.intera || v.sid === "prima" || !NATIVO.app && Date.now() - parseInt(v.sid) > 120e3).sort((a, b) => a.sid === "prima" ? -1 : b.sid === "prima" ? 1 : a.sid.localeCompare(b.sid));
     } catch { return []; }
   },
   async leggi(sid) {
@@ -1896,4 +1897,5 @@ controllaVersione();
 addEventListener("mmt-condiviso", () => { if (A.sec && A.macOk && !$("sheet").classList.contains("open")) apriCondivisa(); else dipingiAttesa(); });
 const condivisionePersa = () => toast("Non sono riuscito a prendere quello che hai condiviso: forse il telefono è senza spazio. Riprova dall'altra app", true);
 addEventListener("mmt-condiviso-persa", condivisionePersa);
+addEventListener("mmt-condiviso-indietro", () => toast("Quello che hai condiviso è al sicuro sul telefono, ma non riesco ancora ad aprirlo: ci riprovo da solo"));
 if (/[?&]condivisione=persa/.test(location.search)) { history.replaceState(null, "", location.pathname + location.hash); setTimeout(condivisionePersa, 600); }

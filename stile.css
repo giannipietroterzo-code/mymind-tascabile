@@ -690,7 +690,7 @@ body.mino-aperto #minoBtn, body:has(.lock) #minoBtn { display: none; }
 /* chi capisce le parole (il Mac, in casa, oppure Chrome): una riga discreta sotto la nota, che si tocca per cambiare */
 
 /* entrare da un PC con un codice a tempo */
-.codice-box { width: 100%; max-width: 360px; margin: 26px auto 0; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); text-align: left; display: grid; gap: 8px; }
+.codice-box { width: 100%; max-width: 360px; margin: 26px auto 0; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); text-align: left; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .codice-box > b { display: flex; align-items: center; gap: 8px; font-size: 15px; } .codice-box > b svg { color: var(--ws); flex: none; }
 .codice-box small { color: var(--muted); font-size: 13px; line-height: 1.45; }
 .codice-box > div { display: flex; gap: 8px; margin-top: 4px; }
